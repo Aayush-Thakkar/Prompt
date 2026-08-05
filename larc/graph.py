@@ -201,6 +201,7 @@ def run_baseline(
                 escalations=0,
                 quality=verify(answer, neutral),
                 confusion=0.0,
+                answer=answer,
             )
         )
     return tel

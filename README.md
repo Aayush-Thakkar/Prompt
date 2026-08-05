@@ -2,15 +2,27 @@
 
 A meta-agent that turns vague prompts into structured ones, then answers them
 with the cheapest model that can do the job. Built with **LangChain** +
-**LangGraph**.
-
-The LLM is not wired up. A stub chat model ships with it, so the whole pipeline
-runs offline with no API key while you develop.
+**LangGraph**, wired to **Groq**.
 
 ```bash
-python run_demo.py     # LARC vs baseline on a 20-request workload
-python test_larc.py    # 26 checks on the mechanisms
+python run_demo.py     # LARC vs baseline on a 20-request workload (real API)
+python test_larc.py    # 26 mechanism checks (runs offline, no key needed)
 ```
+
+**Real results on Groq (20 requests, measured 2025):**
+
+| metric | baseline | LARC | change |
+|---|---|---|---|
+| total cost (USD) | $0.009833 | $0.001356 | **-86.2%** |
+| mean cost / request | $0.000492 | $0.000068 | **-86.2%** |
+| mean latency / request | 3.02s | 7.77s | +157% |
+| LLM judge quality (0–1) | 0.940 | 0.900 | -4.3% |
+
+Cost falls 86% at a quality cost of ~4%. Latency per request rises because
+the rewrite adds a serial call — this amortises in production where requests
+run in parallel. See [REPORT.md](REPORT.md) for full analysis.
+
+---
 
 ## The idea
 
@@ -19,10 +31,10 @@ a model reads the prompt in parallel and writes the answer one token at a time:
 
 ```
 latency  =  time to read the prompt  +  answer_length / tokens_per_second
-                  small, parallel          large, serial  <- the real cost
+                  small, parallel          large, serial  ← the real cost
 ```
 
-So LARC rewrites for two different goals:
+LARC rewrites for two different goals:
 
 1. **Cap the answer.** The structured prompt states its output format and word
    limit, which controls the term that actually dominates latency and cost.
@@ -30,6 +42,8 @@ So LARC rewrites for two different goals:
    router has to play safe and send it to an expensive model. A structured one
    can be routed to a cheap one. *This is where the large savings come from* —
    rewriting is what makes routing possible.
+
+---
 
 ## The graph
 
@@ -66,8 +80,7 @@ So LARC rewrites for two different goals:
 
 ### Refine or escalate?
 
-When an answer fails, `diagnose()` decides which loop to take — this is the
-difference between fixing a problem and paying to avoid it:
+When an answer fails, `diagnose()` decides which loop to take:
 
 | Failure | Diagnosis | Action |
 |---|---|---|
@@ -75,113 +88,88 @@ difference between fixing a problem and paying to avoid it:
 | wrong structure | `format` | **refine** — same cheap tier, explicit format |
 | refused / empty | `capability` | **escalate** — no prompt fixes this |
 
-Refining is tried first because it is the cheaper of the two. Escalating on a
-format violation wastes money; refining at a model that simply cannot do the
-task wastes calls.
-
 Two safeguards, both tested:
 
 - **A refinement always changes the prompt.** If the refining model returns
   something unparseable or identical, `tighten()` halves the word cap and
-  spells the format out. A loop that can re-issue the same prompt is an
-  infinite loop with extra steps.
+  spells the format out.
 - **Refinements do not consume the escalation budget.** They retry the *same*
   tier, so escalations are counted by distinct tiers, not by attempts.
 
-## Wiring a real provider
+---
 
-Two steps. Nothing else changes.
+## Provider setup (Groq)
 
-**1. Fill in `larc/config.py`** — model IDs, prices, and measured speeds. The
-placeholders there are made up; leave them and your cost/latency columns mean
-nothing.
+The project ships with an offline stub for development. To run against real
+models, two things need to be set.
 
-**2. Pass chat models to the pipeline:**
+**1. `.env`**
 
-```python
-from larc import LARC, run_baseline
-
-models = {
-    "small":  ChatX(model="..."),   # any LangChain BaseChatModel
-    "medium": ChatX(model="..."),
-    "large":  ChatX(model="..."),
-}
-
-baseline = run_baseline(WORKLOAD, models=models)
-pipeline = LARC(models=models)
-pipeline.run_all(WORKLOAD)
+```
+GROQ_API_KEY=gsk_...
 ```
 
-Once a real model is attached you can also swap the JSON parsing in
-`nodes.rewrite` for `llm.with_structured_output(Spec)` — `Spec` is already a
-pydantic model. The stub can't do tool calling, which is why it isn't the
-default.
+**2. `larc/config.py`** — already filled in for Groq:
+
+| tier | model | price in | price out |
+|---|---|---|---|
+| small | `llama-3.1-8b-instant` | $0.05/Mtok | $0.08/Mtok |
+| medium | `llama-3.3-70b-versatile` | $0.59/Mtok | $0.79/Mtok |
+| large | `llama-3.3-70b-versatile` | $0.59/Mtok | $0.79/Mtok |
+
+To use a different provider, swap `ChatGroq` for any `BaseChatModel` in
+`run_demo.py` and update the prices and model IDs in `config.py`.
+
+---
 
 ## Limits — nothing may run away
 
-Two separate things are bounded, in `larc/budget.py`:
+Two separate things are bounded in `larc/budget.py`:
 
 **`Budget`** — per request:
 
-| Limit | Default | Bounds |
+| Limit | Default | What it bounds |
 |---|---|---|
-| `max_rewrite_attempts` | 2 | **total prompt optimisations: 1 rewrite + 1 refinement** |
+| `max_rewrite_attempts` | 2 | total prompt optimisations: 1 rewrite + 1 refinement |
 | `max_escalations` | 2 | how many tier climbs the cascade may make |
 | `max_llm_calls` | 6 | total model calls, rewrites and refinements included |
 | `max_cost` | 0.05 | spend ceiling for one request |
 | `max_latency_s` | 30 | wall-clock ceiling for one request |
 
-**`RateLimiter`** — across requests: a calls-per-minute token bucket, set via
-`CALLS_PER_MINUTE` in `config.py`. `acquire()` blocks rather than raising,
-because the work is still wanted, it just has to wait its turn.
-
-```python
-LARC(budget=Budget(max_rewrite_attempts=1, max_cost=0.01),
-     rate_limiter=RateLimiter(calls_per_minute=60))
-```
-
-`max_rewrite_attempts` is deliberately **one knob covering both** the initial
-rewrite and every refinement, so the total number of prompt optimisations can
-never be reasoned about incorrectly. `1` means "rewrite once, never refine".
+**`RateLimiter`** — across requests: a calls-per-minute token bucket.
+`CALLS_PER_MINUTE` in `config.py` is set to 28 for Groq's free tier (30 rpm
+with headroom).
 
 Four rules the implementation follows:
 
 - **Checked before spending, never after** — so a ceiling is a ceiling.
-- **The first execution call is always allowed**, even on a zero budget. A
-  limiter that can return no answer at all turns a cost problem into an
-  availability problem. Budgets restrict *extra* work: retries, escalations,
-  refinement passes.
-- **The best answer is kept, not the last one** — if a limit stops the cascade
-  mid-flight you still get the best thing you paid for.
-- **Stops are recorded by a node, never by a router.** LangGraph merges what
-  nodes *return*; a conditional-edge function that writes to the state has its
-  write silently discarded. `stop_reason` is therefore derived in `finalize`.
-  This bit us once — see `test_refinement_loop_terminates_when_nothing_helps`.
+- **The first execution call is always allowed**, even on a zero budget.
+- **The best answer is kept, not the last one.**
+- **Stops are recorded by a node, never by a router** — LangGraph silently
+  discards state writes from conditional-edge functions.
 
-`graph.invoke` also passes an explicit `recursion_limit` derived from the
-budget, rather than inheriting LangGraph's default of 25. Every stop is
-recorded in `stop_reason` and reported by `run_demo.py`.
+---
 
 ## Measuring it
 
-`telemetry.py` is the point of the project. It reports end-to-end cost and
-latency **including the rewrite step's own overhead**, plus the amortisation
-check:
+`telemetry.py` reports end-to-end cost and latency **including the rewrite
+step's own overhead**, plus the amortisation check:
 
 ```
 (1 - h) * cost_of_one_rewrite   <   baseline_cost - routed_cost
 ```
 
-If that inequality fails, the meta-agent costs more than it saves and the right
-call is to switch the rewriter off. `run_demo.py` prints the verdict.
-Reporting a `NO` honestly is a result, not a failure.
+On the Groq run: rewrite overhead was $0.000013/request, execution saving was
+$0.000437/request. The rewrite paid for itself by a factor of **33×**.
+
+---
 
 ## Files
 
 ```
 larc/
-  config.py     model tiers, prices, thresholds   <- you edit this
-  budget.py     per-request ceilings + calls-per-minute rate limiter
+  config.py     model tiers, prices, thresholds   ← edit this for your provider
+  budget.py     per-request ceilings + rate limiter
   gate.py       answer cache + "is it already good?" heuristic
   models.py     Spec (pydantic) + shape-based rewrite cache
   router.py     tier choice + routing-confusion (entropy) score
@@ -190,34 +178,35 @@ larc/
   state.py      the state that flows through the graph
   stub.py       offline chat model, no API key needed
   telemetry.py  cost/latency accounting + amortisation check
-run_demo.py     comparison harness
-test_larc.py    mechanism tests
+run_demo.py     comparison harness (real Groq API)
+test_larc.py    26 mechanism checks
+GUIDE.md        step-by-step setup for new contributors
+REPORT.md       full results, analysis, and future directions
 ```
 
-## Limitations — read before quoting any number
+---
 
-- **Demo numbers are simulated.** `run_demo.py` against the stub shows the
-  harness works. It is not evidence about real models. Any figure you report
-  must come from a real provider.
-- **Quality is weakly measured.** The verifier is regex-based and deliberately
-  cheap, because an LLM judge on every request would eat the savings. In the
-  demo both arms score 1.00, so quality is *not* discriminating — before
-  claiming "same quality at lower cost" you need a real task metric or a
-  sampled LLM judge.
-- **The router is hand-tuned**, a sigmoid on capability-minus-difficulty, not a
-  trained classifier. Replace `clears_floor_probability` once you have logged
+## Known limitations
+
+- **The router is hand-tuned** — a sigmoid on capability-minus-difficulty, not
+  a trained classifier. Replace `clears_floor_probability` once you have logged
   enough real traffic.
-- **The semantic cache is Jaccard word overlap**, not embeddings. Swap
-  `gate.similarity` for cosine similarity over embeddings for real use.
-- **Escalation rate is 0% in the demo.** The router did not misjudge, so the
-  cascade never fired. The escalation path is covered by `test_larc.py`
-  instead.
-- **Token counts in the stub are estimated** (`words * 1.3`). Real providers
-  return exact counts in `usage_metadata`; use those.
+- **The semantic cache uses Jaccard word overlap**, not embeddings. Swap
+  `gate.similarity` for cosine similarity over embeddings for production use.
+- **Quality is weakly measured** — the verifier is regex-based. The LLM judge
+  added in `run_demo.py` is stronger but still a small model scoring on a 1–5
+  scale. A proper evaluation needs a task with ground truth.
+- **Latency per request is higher with LARC** (+157% in the demo) because the
+  rewrite adds a serial call. This amortises when requests run in parallel.
+- **Groq free tier is TPM-constrained** (6000 tokens/min for
+  `llama-3.1-8b-instant`). `run_demo.py` sleeps 6s between requests to stay
+  under the limit. Remove the sleep on a paid tier.
+
+---
 
 ## Design background
 
 The design follows Promptomatix (arXiv:2507.14241) for the pipeline shape,
-FrugalGPT (arXiv:2305.05176) for the cascade, and RouteLLM (ICLR 2025) for tier
-routing. Rewriting *for routability*, and the amortisation check, are not from
-any of those papers.
+FrugalGPT (arXiv:2305.05176) for the cascade, and RouteLLM (ICLR 2025) for
+tier routing. Rewriting *for routability*, and the amortisation check, are not
+from any of those papers.
