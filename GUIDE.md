@@ -54,7 +54,7 @@ Before spending any API credits, confirm the pipeline logic is correct:
 python test_larc.py
 ```
 
-You should see `26/26 checks passed`. These tests run entirely against the
+You should see `69/69 checks passed`. These tests run entirely against the
 offline stub — no API key, no cost, no network.
 
 If any test fails, stop here and check that your Python version is 3.10+
@@ -208,6 +208,29 @@ for developing new graph nodes or testing budget logic without spending credits.
 
 ---
 
+## Using the ChromaDB answer cache instead of the default
+
+The default answer cache (`gate.SemanticCache`) matches questions by word
+overlap. `larc/chroma_cache.py` provides `ChromaSemanticCache`, a drop-in that
+matches by embedding similarity instead, and persists to disk so the cache
+survives a restart:
+
+```bash
+pip install chromadb   # not required for anything else in the project
+```
+
+```python
+from larc import LARC
+from larc.chroma_cache import ChromaSemanticCache
+
+pipeline = LARC(models=models, answer_cache=ChromaSemanticCache())
+```
+
+The first call downloads a small embedding model (~80MB, one-time, needs
+network) to a local cache directory. `run_demo.py` uses this cache already.
+
+---
+
 ## Project structure at a glance
 
 ```
@@ -219,5 +242,5 @@ run_demo.py         ← the harness you run
 test_larc.py        ← run this before and after any change
 ```
 
-The safest way to make a change: edit, run `test_larc.py`, check all 26 pass,
+The safest way to make a change: edit, run `test_larc.py`, check all 69 pass,
 then run `run_demo.py` and compare the amortisation verdict before and after.

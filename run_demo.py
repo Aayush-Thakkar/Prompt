@@ -17,6 +17,7 @@ load_dotenv()
 
 from langchain_groq import ChatGroq
 from larc import LARC, amortisation_report
+from larc.chroma_cache import ChromaSemanticCache
 from larc.config import TIERS
 from larc.nodes import _invoke, verify
 from larc.models import Spec
@@ -147,7 +148,7 @@ def main() -> None:
     # LARC pipeline — with sleep between requests
     # -----------------------------------------------------------------------
     print("Running LARC pipeline...")
-    pipeline = LARC(models=models)
+    pipeline = LARC(models=models, answer_cache=ChromaSemanticCache())
     t0 = time.perf_counter()
     states = []
     for i, q in enumerate(WORKLOAD, 1):

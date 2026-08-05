@@ -34,6 +34,8 @@ Refining is tried first because it is the cheaper of the two.
 
 from __future__ import annotations
 
+from typing import Any
+
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
@@ -93,6 +95,7 @@ class LARC:
         rewriter_tier: ModelTier | None = None,
         budget: Budget | None = None,
         rate_limiter: RateLimiter | None = None,
+        answer_cache: Any = None,
     ):
         self.tiers = tiers or TIERS
         self.models = models or stub_registry()
@@ -103,6 +106,7 @@ class LARC:
             self.tiers,
             budget=self.budget,
             rate_limiter=rate_limiter,
+            answer_cache=answer_cache,
         )
         self.graph = build_graph(self.nodes)
         self.telemetry = Telemetry()

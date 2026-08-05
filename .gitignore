@@ -2,3 +2,5 @@ LARC_Build_It_Yourself.pdf
 meta-prompting-guide-automated-llm-prompt-engineering.pdf
 meta-prompting-llms-crafting-enhancing-their-own-prompts.pdf
 .claude
+.env
+.chroma_cache/

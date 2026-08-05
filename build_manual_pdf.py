@@ -113,7 +113,7 @@ st.append(Paragraph(
     "whole system serves. <b>Part 2</b> walks through every component, in "
     "build order, with the exact rule each one uses. <b>Part 3</b> traces two "
     "complete requests through the whole system step by step, then gives you "
-    "a checklist to build it yourself and two real bugs that were found "
+    "a checklist to build it yourself and three real bugs that were found "
     "along the way, so you do not repeat them.", body_s))
 
 # =====================================================================
@@ -786,7 +786,7 @@ st.append(Paragraph(
 st.append(PageBreak())
 
 # ---------------------------------------------------------------------
-st.append(Paragraph("D. Two real mistakes made while building this &mdash; and the lesson in each", h1_s))
+st.append(Paragraph("D. Three real mistakes made while building this &mdash; and the lesson in each", h1_s))
 
 st.append(Paragraph("Mistake 1: averaging a refusal into a passing score", h2_s))
 st.append(Paragraph(
@@ -828,6 +828,34 @@ st.append(Paragraph(
     "the full running system &mdash; a unit test that calls a function "
     "directly can pass while the exact same function fails silently once "
     "it is actually plugged in.", insight_s))
+
+st.append(Paragraph("Mistake 3: a &ldquo;weak model&rdquo; threshold that excluded the weakest model", h2_s))
+st.append(Paragraph(
+    "The offline stand-in model (Section E) is meant to simulate a weak model "
+    "failing outright on a hard-sounding request (words like &ldquo;prove&rdquo; "
+    "or &ldquo;derive&rdquo;), so the safety-net cascade has something real to "
+    "catch. The rule was written as: refuse the task if this tier's capability "
+    "number is STRICTLY LESS THAN one half. The cheapest tier's capability "
+    "number was set to exactly one half. Because the comparison excluded equal "
+    "values, the very tier the test was built around never actually hit the "
+    "refusal path &mdash; it produced ordinary, over-long filler text instead "
+    "of refusing. Diagnose (Section 6) then read that as a PROMPT problem "
+    "(too long) rather than a CAPABILITY problem, so the system correctly "
+    "chose to refine instead of escalate &mdash; the opposite of what the test "
+    "expected, even though every piece of logic involved was individually "
+    "correct.", bug_s))
+st.append(Paragraph(
+    "<b>The lesson.</b> When a boundary value in your configuration (a "
+    "capability of exactly one half) lands exactly on a boundary in your "
+    "comparison logic (strictly less than one half), decide on purpose which "
+    "side of the line it falls on &mdash; don't let it be an accident of "
+    "which comparison operator was typed. Here the fix was to include the "
+    "boundary (LESS THAN OR EQUAL TO) so the weakest configured tier is "
+    "actually treated as weak. This is also why the two-part test in the "
+    "checklist (Section C) matters: the unit-level pieces (diagnose, "
+    "after_execute) were each behaving exactly as written, and the bug was "
+    "only visible by tracing a full request through the real stand-in model.",
+    insight_s))
 
 # ---------------------------------------------------------------------
 st.append(Paragraph("E. What is simulated here versus what is real", h1_s))

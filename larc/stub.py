@@ -122,7 +122,7 @@ class StubChatModel(BaseChatModel):
         if "REWRITE TASK" in prompt:
             return self._fake_spec_json(prompt)
 
-        if self.capability < 0.5 and _looks_hard(prompt):
+        if self.capability <= 0.5 and _looks_hard(prompt):
             # A weak model on a hard task produces something the verifier
             # rejects, which is what makes the cascade escalate. In the demo
             # the router usually avoids this case on its own; the cascade is

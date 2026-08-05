@@ -180,14 +180,23 @@ be more accurate and self-improving.
 **Effort:** medium. The telemetry already logs everything needed. After ~500
 real requests, there is enough data to train a simple classifier.
 
-### 5.2 Replace Jaccard similarity with embeddings in the cache
+### 5.2 Replace Jaccard similarity with embeddings in the cache — DONE
 
-The answer cache and rewrite cache both use Jaccard word overlap. This misses
-semantic similarity — "what is a hash table" and "explain hash maps" would not
-match. Swapping `gate.similarity` for cosine similarity over sentence embeddings
-(e.g. `sentence-transformers`) would increase cache hit rates on real workloads.
+The answer cache used Jaccard word overlap, which misses semantic similarity —
+"what is a hash table" and "explain hash maps" would not match. `larc/chroma_cache.py`
+now provides `ChromaSemanticCache`, a drop-in for `gate.SemanticCache` (same
+`get`/`put`/`hit_rate` contract) backed by a ChromaDB collection using its
+default local embedding model (`all-MiniLM-L6-v2`, downloaded once, no API key
+needed). It matches by cosine similarity instead of word overlap and persists
+to disk (`.chroma_cache/`) instead of dying with the process — closing two gaps
+at once. Opt in with `LARC(answer_cache=ChromaSemanticCache())`; `run_demo.py`
+uses it already. It stays out of `larc/__init__.py` so the rest of the pipeline
+is unaffected if `chromadb` is not installed.
 
-**Effort:** low. The interface is a single function `similarity(a, b) -> float`.
+The rewrite cache (`PatternCache` in `models.py`) still keys on question
+*shape* (first two words + length bucket), not semantic content, and was left
+as is — shape caching and semantic caching solve different problems and the
+shape cache does not need embeddings to work well (Section 3.4).
 
 ### 5.3 Add a ground-truth quality metric
 

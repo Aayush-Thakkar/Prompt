@@ -170,7 +170,8 @@ $0.000437/request. The rewrite paid for itself by a factor of **33×**.
 larc/
   config.py     model tiers, prices, thresholds   ← edit this for your provider
   budget.py     per-request ceilings + rate limiter
-  gate.py       answer cache + "is it already good?" heuristic
+  gate.py       answer cache (Jaccard) + "is it already good?" heuristic
+  chroma_cache.py  answer cache (ChromaDB embeddings), opt-in drop-in for gate.py's
   models.py     Spec (pydantic) + shape-based rewrite cache
   router.py     tier choice + routing-confusion (entropy) score
   nodes.py      the graph nodes + the verifier
@@ -191,8 +192,13 @@ REPORT.md       full results, analysis, and future directions
 - **The router is hand-tuned** — a sigmoid on capability-minus-difficulty, not
   a trained classifier. Replace `clears_floor_probability` once you have logged
   enough real traffic.
-- **The semantic cache uses Jaccard word overlap**, not embeddings. Swap
-  `gate.similarity` for cosine similarity over embeddings for production use.
+- **The default semantic cache uses Jaccard word overlap**, not embeddings.
+  `larc/chroma_cache.py` provides a drop-in `ChromaSemanticCache` (same
+  get/put/hit_rate contract as `gate.SemanticCache`) that matches by embedding
+  cosine similarity and persists to disk instead of living only in memory.
+  Pass it to `LARC(answer_cache=ChromaSemanticCache())` — `run_demo.py` does
+  this already. It is not imported by `larc/__init__.py`, so the rest of the
+  pipeline stays dependency-free unless you opt in.
 - **Quality is weakly measured** — the verifier is regex-based. The LLM judge
   added in `run_demo.py` is stronger but still a small model scoring on a 1–5
   scale. A proper evaluation needs a task with ground truth.

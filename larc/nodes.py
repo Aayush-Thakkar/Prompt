@@ -177,13 +177,17 @@ class LARCNodes:
         tiers: list[ModelTier] | None = None,
         budget: Budget | None = None,
         rate_limiter: RateLimiter | None = None,
+        answer_cache: SemanticCache | Any = None,
     ):
         self.models = models
         self.rewriter_tier = rewriter_tier
         self.tiers = tiers or TIERS
         self.budget = budget or Budget()
         self.rate_limiter = rate_limiter or RateLimiter(CALLS_PER_MINUTE)
-        self.answer_cache = SemanticCache()
+        # Default is the dependency-free Jaccard cache. Pass a
+        # `ChromaSemanticCache` (see chroma_cache.py) for embedding-based
+        # matching; both expose the same get/put/hit_rate contract.
+        self.answer_cache = answer_cache or SemanticCache()
         self.pattern_cache = PatternCache()
         self._parser = PydanticOutputParser(pydantic_object=Spec)
         self._prompt = ChatPromptTemplate.from_messages(
