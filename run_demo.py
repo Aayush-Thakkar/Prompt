@@ -312,5 +312,157 @@ def main() -> None:
     print("=" * 72 + "\n")
 
 
+def main() -> None:
+    import sys
+    import argparse
+    from larc.injection.user_input import interactive_cli, UserInputSystem
+
+    parser = argparse.ArgumentParser(description="LARC Meta-Agent Runner & Interactive System")
+    parser.add_argument("--interactive", action="store_true", help="Launch interactive CLI User Input System")
+    parser.add_argument("--eval", action="store_true", help="Run Stage 1 Meta-Agent Comparative Evaluation Report")
+    args, _ = parser.parse_known_args()
+
+    if args.interactive:
+        interactive_cli()
+        return
+
+    if args.eval:
+        system = UserInputSystem()
+        system.run_benchmark_evaluation(n_samples=20)
+        return
+
+    # Original demo execution if no flags passed
+    run_standard_demo()
+
+
+def run_standard_demo() -> None:
+    # ---------------------------------------------------------------------------
+    # Setup
+    # ---------------------------------------------------------------------------
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        print("[error] GROQ_API_KEY is missing from .env")
+        return
+
+    print("=" * 72)
+    print("  LARC — Latency-Aware Rewrite-and-Cascade")
+    print("  Groq Workload Demonstration")
+    print("=" * 72)
+    print(f"\nWorkload size: {len(WORKLOAD)} requests (includes repeats & varied difficulties)")
+    print("Running Baseline (llama-3.3-70b-versatile for all requests)...")
+
+    # -----------------------------------------------------------------------
+    # Baseline run
+    # -----------------------------------------------------------------------
+    baseline_model = ChatGroq(model=TIERS[-1].model, groq_api_key=api_key)
+    judge_model = ChatGroq(model="llama-3.1-8b-instant", groq_api_key=api_key)
+
+    baseline_telemetry = Telemetry()
+    start_time = time.time()
+
+    for i, req in enumerate(WORKLOAD, 1):
+        t0 = time.time()
+        print(f"  [{i:02d}/{len(WORKLOAD):02d}] Baseline: {req[:40]}...", end="", flush=True)
+
+        res = baseline_model.invoke(req)
+        ans = str(res.content)
+
+        # Estimate tokens roughly
+        in_t = len(req.split()) * 2
+        out_t = len(ans.split()) * 2
+        lat = time.time() - t0
+
+        cost = (in_t * TIERS[-1].input_price_per_m + out_t * TIERS[-1].output_price_per_m) / 1e6
+        q_score = llm_judge(req, ans, judge_model)
+
+        rec = RequestRecord(
+            user_request=req,
+            final_prompt=req,
+            chosen_tier=TIERS[-1].name,
+            answered_from_cache=False,
+            total_latency_seconds=lat,
+            total_cost=cost,
+            quality_score=q_score,
+            llm_calls=1,
+            escalations=0,
+            prompt_refinements=0,
+        )
+        baseline_telemetry.record(rec)
+        print(f" -> {lat:.1f}s | {money(cost)} | score {q_score:.2f}")
+
+        if i < len(WORKLOAD):
+            time.sleep(_SLEEP)
+
+    # -----------------------------------------------------------------------
+    # LARC run
+    # -----------------------------------------------------------------------
+    print("\nRunning LARC (Rewrite + Cache + Route + Verify + Cascade)...")
+    cache = ChromaSemanticCache()
+    pipeline = LARC(chat_model=ChatGroq, chroma_cache=cache)
+    larc_telemetry = pipeline.telemetry
+
+    for i, req in enumerate(WORKLOAD, 1):
+        t0 = time.time()
+        print(f"  [{i:02d}/{len(WORKLOAD):02d}] LARC:     {req[:40]}...", end="", flush=True)
+
+        out = pipeline.run(req)
+        ans = out.get("answer", "")
+        rec = larc_telemetry.records[-1]
+
+        # Score with LLM judge if not cached
+        if not rec.answered_from_cache:
+            rec.quality_score = llm_judge(req, ans, judge_model)
+
+        print(f" -> {rec.chosen_tier:<10} | {rec.total_latency_seconds:.1f}s | "
+              f"{money(rec.total_cost)} | score {rec.quality_score:.2f}")
+
+        if i < len(WORKLOAD) and not rec.answered_from_cache:
+            time.sleep(_SLEEP)
+
+    # -----------------------------------------------------------------------
+    # Report
+    # -----------------------------------------------------------------------
+    print("\n" + "=" * 72)
+    print("  COMPARISON SUMMARY")
+    print("=" * 72)
+    b_cost = baseline_telemetry.total_cost
+    l_cost = larc_telemetry.total_cost
+    b_lat = baseline_telemetry.mean_latency
+    l_lat = larc_telemetry.mean_latency
+    b_qual = baseline_telemetry.mean_quality
+    l_qual = larc_telemetry.mean_quality
+
+    print(f"  Cost:            Baseline {money(b_cost)}  -> LARC {money(l_cost)} ({pct(l_cost, b_cost)})")
+    print(f"  Mean Latency:    Baseline {b_lat:.2f}s     -> LARC {l_lat:.2f}s ({pct(l_lat, b_lat)})")
+    print(f"  Mean Quality:    Baseline {b_qual:.2f}     -> LARC {l_qual:.2f} ({pct(l_qual, b_qual)})")
+
+    print("\n" + "-" * 72)
+    print("  SYSTEM STATS & BUDGET COMPLIANCE")
+    print("-" * 72)
+    b = pipeline.budget
+    print(f"  budget: {b.max_llm_calls} calls, {b.max_rewrite_attempts} rewrites, "
+          f"{b.max_escalations} escalations, ${b.max_cost}, {b.max_latency_s}s")
+    print(f"  total model calls (LARC)    {larc_telemetry.total_llm_calls}")
+    print(f"  most calls one request      {larc_telemetry.max_llm_calls_single_request}  (ceiling {b.max_llm_calls})")
+
+    # -----------------------------------------------------------------------
+    # Amortisation check
+    # -----------------------------------------------------------------------
+    print("\n" + "-" * 72)
+    print("  AMORTISATION CHECK — does the rewrite step pay for itself?")
+    print("-" * 72)
+    rep = amortisation_report(larc_telemetry, baseline_telemetry)
+    print(f"  rewrite overhead / request  {money(rep['rewrite_overhead_per_request'])}")
+    print(f"  execution saving / request  {money(rep['execution_saving_per_request'])}")
+    print(f"  net saving / request        {money(rep['net_per_request'])}")
+    print(f"  rewrite cache hit rate (h)  {rep['rewrite_cache_hit_rate']:.0%}")
+    verdict = ("YES — rewriting pays for itself"
+               if rep["worth_it"]
+               else "NO  — overhead exceeds savings (consider disabling)")
+    print(f"\n  VERDICT: {verdict}")
+    print("=" * 72 + "\n")
+
+
 if __name__ == "__main__":
     main()
+

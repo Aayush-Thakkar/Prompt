@@ -1,13 +1,9 @@
-"""LARC - Latency-Aware Rewrite-and-Cascade.
+"""LARC - Latency-Aware Rewrite-and-Cascade & Meta-Agent Prompt Optimization.
 
-A meta-agent that turns vague prompts into structured ones, then answers them
-with the cheapest model that can do the job.
+A meta-agent system for automated prompt optimization in safety and security applications
+(Project Title 19).
 
-    from larc import LARC, run_baseline
-
-    pipeline = LARC()                 # offline stub, no API key needed
-    pipeline.run("tell me about python")
-    print(pipeline.telemetry.total_cost)
+    from larc import LARC, RewriterLLM, TesterLLM, PromptEvaluator, UserInputSystem
 """
 
 from .budget import Budget, RateLimiter
@@ -18,6 +14,7 @@ from .router import RoutingDecision, route
 from .state import LARCState
 from .stub import StubChatModel, stub_registry
 from .telemetry import RequestRecord, Telemetry, amortisation_report
+from .injection import RewriterLLM, TesterLLM, PromptEvaluator, UserInputSystem
 
 __all__ = [
     "LARC",
@@ -40,4 +37,8 @@ __all__ = [
     "run_baseline",
     "stub_registry",
     "template_signature",
+    "RewriterLLM",
+    "TesterLLM",
+    "PromptEvaluator",
+    "UserInputSystem",
 ]
