@@ -7,13 +7,57 @@ and refuses to process prompt-injection attempts at all.
 
 Built with **LangChain** + **LangGraph**, wired to **Groq**.
 
+## Quick Start: How to Run
+
+### 1. Setup & Installation
+
+Clone the repository and set up a virtual environment:
+
 ```bash
-python optimize_prompt.py                 # interactive CLI: prompt in, optimised prompt out
-python -m uvicorn api:app --reload        # web app at http://127.0.0.1:8000
-python eval_security.py --arms naive manual optimised optimised_taskaware
-python run_demo.py                        # LARC vs baseline, 20-request workload
-python test_larc.py                       # 69 mechanism checks (offline, no API key)
+# Clone the repository
+git clone https://github.com/Aayush-Thakkar/CAp.git
+cd CAp
+
+# Create and activate a virtual environment
+python3 -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+
+# Install dependencies
+pip install -r requirement.txt
 ```
+
+### 2. Configure Credentials
+
+Create a `.env` file in the root of the project with your Groq API key:
+```env
+GROQ_API_KEY=your_groq_api_key_here
+```
+
+### 3. Run Commands
+
+*   **Run Offline Tests** (Verify installation without API key):
+    ```bash
+    python test_larc.py
+    ```
+*   **Run LARC Demo** (Compares LARC against the baseline with a 20-request workload):
+    ```bash
+    python run_demo.py
+    ```
+*   **Run Interactive CLI Prompt Optimiser**:
+    ```bash
+    python optimize_prompt.py
+    ```
+*   **Run FastAPI Web Server**:
+    ```bash
+    python -m uvicorn api:app --reload
+    # Open http://127.0.0.1:8000 in your browser
+    ```
+*   **Run Security Evaluation**:
+    ```bash
+    python eval_security.py --arms naive manual optimised optimised_taskaware
+    ```
+
+For a comprehensive guide explaining all setup steps, data models, and configurations in detail, see [GUIDE.md](GUIDE.md).
 
 ---
 

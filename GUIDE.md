@@ -17,8 +17,8 @@ number in the output means.
 ## Step 1 — Clone and create a virtual environment
 
 ```bash
-git clone <repo-url>
-cd meta-agent-larc
+git clone https://github.com/Aayush-Thakkar/CAp.git
+cd CAp
 
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
