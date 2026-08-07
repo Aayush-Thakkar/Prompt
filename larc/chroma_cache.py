@@ -22,20 +22,28 @@ from dataclasses import dataclass
 
 import chromadb
 
-from .config import SEMANTIC_CACHE_THRESHOLD
+# Deliberately NOT config.SEMANTIC_CACHE_THRESHOLD (0.88) - that number was
+# tuned for gate.SemanticCache's Jaccard word-overlap score, a different
+# metric on a different scale. Reusing it here silently made the cache
+# stricter than intended: real paraphrases of "what is docker" measured
+# 0.73-0.90 cosine similarity against all-MiniLM-L6-v2 (below 0.88 for most
+# of them), while unrelated questions measured 0.17-0.31, and a genuinely
+# related-but-different question ("what is kubernetes") measured 0.31. 0.72
+# sits with headroom above every negative case observed and below every
+# genuine paraphrase - recalibrate if you swap embedding models.
+CHROMA_CACHE_THRESHOLD = 0.72
 
 
 @dataclass
 class ChromaSemanticCache:
     """Stores finished answers in a Chroma collection, keyed by embedding.
 
-    `threshold` is a similarity in 0..1 (higher = closer), same meaning and
-    same default as `gate.SemanticCache.threshold`. Chroma reports cosine
-    *distance*, so it is converted once here (`similarity = 1 - distance`)
-    and nowhere else in the codebase needs to know that.
+    `threshold` is a similarity in 0..1 (higher = closer). Chroma reports
+    cosine *distance*, so it is converted once here (`similarity = 1 -
+    distance`) and nowhere else in the codebase needs to know that.
     """
 
-    threshold: float = SEMANTIC_CACHE_THRESHOLD
+    threshold: float = CHROMA_CACHE_THRESHOLD
     persist_dir: str | None = ".chroma_cache"
     collection_name: str = "larc_answers"
     hits: int = 0

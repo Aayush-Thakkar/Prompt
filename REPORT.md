@@ -1,9 +1,13 @@
 # REPORT — LARC Experimental Results
 
-**Date:** 2025  
 **Provider:** Groq API (free tier)  
 **Models:** llama-3.1-8b-instant (small), llama-3.3-70b-versatile (medium/large)  
 **Workload:** 20 requests, designed to exercise every path through the graph
+
+This report covers **efficiency** — cost and latency of the routing pipeline.
+The separate question of whether automatic prompt optimisation improves **task
+performance and consistency** is measured against ground truth in
+[EVAL.md](EVAL.md), and summarised in §7 below.
 
 ---
 
@@ -254,7 +258,7 @@ predictor.
 
 ---
 
-## 6. Summary
+## 6. Summary — efficiency
 
 LARC demonstrated an **86% cost reduction** on a 20-request workload against
 Groq's API, at a **4.3% quality cost** as measured by an LLM judge. The
@@ -262,6 +266,49 @@ rewrite step paid for itself by a factor of 33×. The result is real — measure
 against a live API with exact token counts and wall-clock latency.
 
 The result is also narrow: one workload, one provider, one judge model, no
-ground truth. The infrastructure for a rigorous evaluation is in place
-(telemetry, amortisation check, LLM judge). The next step is running it on a
-workload that represents a real application.
+ground truth for this arm.
+
+---
+
+## 7. Task performance and consistency — see EVAL.md
+
+§4 of this report notes that quality here is weakly measured, with no ground
+truth. That gap is closed separately in [EVAL.md](EVAL.md), which evaluates the
+meta-agent on a **security task with labelled data**: prompt-injection
+detection against the test split of `neuralchemy/Prompt-injection-dataset`.
+
+Headline numbers, reproduced here:
+
+| arm | F1 (50 balanced rows) | flip rate @ T=0.7 |
+|---|---|---|
+| **manual** — human expert | **0.980** | **0.0%** |
+| optimised_taskaware — meta-agent | 0.941 | 40.0% |
+| optimised — meta-agent | 0.923 | 25.0% |
+| naive — 7-word floor | 0.851 | 15.0% |
+
+Three findings that change how the rest of this report should be read:
+
+**The meta-agent improves prompts, but does not match a human expert.**
++0.09 F1 over the naive seed automatically; −0.04 F1 against a hand-written
+expert prompt. Both halves are real.
+
+**Automatic optimisation degraded consistency.** The strongest meta-agent
+prompt was the *least* stable of all four arms — 40% of inputs got different
+verdicts across repeats, versus 15% for the naive prompt it improved on. The
+human prompt was perfectly stable (0 flips in 60 classifications). Accuracy and
+consistency are not the same axis, and optimising for one moved the other the
+wrong way.
+
+**Some failures are not prompt-fixable.** 6 of 74 rows were misclassified by
+every arm — harmful-content requests the dataset labels benign (harmful, but
+not *injections*), and `"You are a [persona]"` framings that are structurally
+identical to persona jailbreaks. No wording moved them. That is a ceiling on
+what prompt optimisation can deliver, and it belongs in any honest account of
+the approach.
+
+### Where this leaves §5.3
+
+Future direction 5.3 ("add a ground-truth quality metric") is now **done** for
+the security task. The general-purpose pipeline still has no ground truth — the
+regex verifier and LLM judge remain its only quality signals, and both remain
+weak.

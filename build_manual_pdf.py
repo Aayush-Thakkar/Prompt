@@ -109,12 +109,18 @@ st.append(Paragraph(
     "in the order you would write it if you were building the system by hand "
     "with no code in front of you.", body_s))
 st.append(Paragraph(
-    "The document has three parts. <b>Part 1</b> explains the one idea the "
-    "whole system serves. <b>Part 2</b> walks through every component, in "
-    "build order, with the exact rule each one uses. <b>Part 3</b> traces two "
-    "complete requests through the whole system step by step, then gives you "
-    "a checklist to build it yourself and three real bugs that were found "
-    "along the way, so you do not repeat them.", body_s))
+    "The document has five parts. <b>Part 1</b> explains the one idea the "
+    "routing pipeline serves. <b>Part 2</b> walks through every component of "
+    "that pipeline, in build order, with the exact rule each one uses. "
+    "<b>Part 3</b> traces two complete requests through it step by step, "
+    "then gives you a checklist to build it yourself and five real bugs "
+    "that were found along the way, so you do not repeat them. <b>Part 4</b> "
+    "covers the second half of the project: a standalone prompt optimiser "
+    "and a security gate that gives it a research question worth asking. "
+    "<b>Part 5</b> answers that question honestly, with a real experiment "
+    "against labelled data &mdash; including where the automatic optimiser "
+    "won, where it lost, and where the answer was not what you might hope "
+    "for.", body_s))
 
 # =====================================================================
 # PART 1
@@ -786,7 +792,7 @@ st.append(Paragraph(
 st.append(PageBreak())
 
 # ---------------------------------------------------------------------
-st.append(Paragraph("D. Three real mistakes made while building this &mdash; and the lesson in each", h1_s))
+st.append(Paragraph("D. Five real mistakes made while building this &mdash; and the lesson in each", h1_s))
 
 st.append(Paragraph("Mistake 1: averaging a refusal into a passing score", h2_s))
 st.append(Paragraph(
@@ -855,6 +861,58 @@ st.append(Paragraph(
     "checklist (Section C) matters: the unit-level pieces (diagnose, "
     "after_execute) were each behaving exactly as written, and the bug was "
     "only visible by tracing a full request through the real stand-in model.",
+    insight_s))
+
+st.append(Paragraph("Mistake 4: reusing one reviewer for two different jobs", h2_s))
+st.append(Paragraph(
+    "The prompt optimiser (Part 4) has a rewriter and a reviewer that were "
+    "built for improving CONTENT prompts &mdash; things like &ldquo;tell me "
+    "about python&rdquo;, where the reviewer's job is to demand a stated "
+    "output format and a stated word limit. The very same reviewer was then "
+    "pointed at a CLASSIFIER instruction &mdash; a prompt whose entire job "
+    "is to return a single true-or-false verdict. The reviewer kept doing "
+    "its old job: it rejected the classifier instruction three rounds in a "
+    "row for not specifying whether the answer should be &ldquo;a numbered "
+    "list&rdquo; or bullet points. <b>Every round was spent arguing about a "
+    "format that would never be shown to anyone, and zero rounds were spent "
+    "on the one thing that actually mattered for a classifier: what exactly "
+    "counts as a positive case, and what does not.</b>", bug_s))
+st.append(Paragraph(
+    "<b>The lesson.</b> A reviewer's rubric is itself an assumption about "
+    "what kind of thing is being reviewed. Reusing one rubric for a "
+    "structurally different task does not fail loudly &mdash; it fails by "
+    "confidently giving good-sounding feedback about the wrong thing. The "
+    "fix was not to patch the existing reviewer with a special case, but to "
+    "give it an explicit MODE: a fundamentally different rubric for "
+    "classifier instructions, one that actively forbids asking for a format "
+    "or a length and instead demands positive criteria, negative criteria, "
+    "and named edge cases. Naming the mode up front is what let the second "
+    "rubric be written cleanly instead of bolted onto the first as a "
+    "growing pile of exceptions.", insight_s))
+
+st.append(Paragraph("Mistake 5: an optimisation loop that returned its last attempt, not its best", h2_s))
+st.append(Paragraph(
+    "The rewrite-review-revise loop (Part 4) runs up to three rounds. On "
+    "one real run, round 2 produced a genuinely good instruction &mdash; it "
+    "correctly named several attack patterns and scored well above round 1. "
+    "Round 3 then asked the rewriter to improve it further, and the "
+    "rewriter's reply could not be understood as valid structured output. "
+    "The code's fallback behaviour was to hand back a generic, near-empty "
+    "placeholder prompt for that failed round &mdash; and because the loop "
+    "simply returned WHATEVER THE LAST ROUND PRODUCED, that placeholder is "
+    "what came out of the whole three-round optimisation, discarding the "
+    "genuinely good round-2 result along the way.", bug_s))
+st.append(Paragraph(
+    "<b>The lesson.</b> This is the exact same mistake, in a different "
+    "place, that Section 9b already warned about for the execution cascade: "
+    "&ldquo;always remember the BEST answer seen across attempts, not "
+    "simply the most recent one.&rdquo; A round of self-improvement can "
+    "make things worse as easily as it can make them better &mdash; a "
+    "parse failure, a model having an off moment, or a genuine regression "
+    "are all real possibilities in any loop where a model revises its own "
+    "earlier work. Any loop that scores its own attempts must track and "
+    "return the best-scoring one, never the last one, or a single bad round "
+    "at the end silently erases every good round that came before it.",
     insight_s))
 
 # ---------------------------------------------------------------------
@@ -966,11 +1024,15 @@ st.append(bullets([
     "document. A real build needs its own retry-with-backoff handling for "
     "these, separate from the refine and escalate logic described here, "
     "which only handles a model successfully replying with a poor answer.",
-    "Nothing here defends against a user deliberately writing a question "
-    "designed to manipulate the rewriter or refiner into ignoring its own "
-    "instructions. The rewritten prompt is built by directly combining "
-    "fixed instructions with the user's raw text; a determined user can "
-    "attempt to override those instructions.",
+    "The routing pipeline itself still has no defence against a user "
+    "deliberately writing a question designed to manipulate the rewriter "
+    "into ignoring its own instructions &mdash; the rewritten prompt is "
+    "built by directly combining fixed instructions with the user's raw "
+    "text, and a determined user can attempt to override those "
+    "instructions. Part 4 adds a guard in FRONT of the standalone prompt "
+    "optimiser that catches this for known attack patterns, but it is not "
+    "wired into the routing pipeline itself, and it only recognises what "
+    "its training data taught it to recognise (Part 5, Section F).",
     "The whole design assumes one question in, one answer out. It has no "
     "concept of a multi-turn conversation, earlier context, or memory "
     "across requests.",
@@ -991,15 +1053,347 @@ st.append(Paragraph(
     "on this page as a real gap to close before trusting it with anything "
     "important.", insight_s))
 
+st.append(PageBreak())
+
+# =====================================================================
+# PART 4
+# =====================================================================
+st.append(Paragraph("Part 4 &mdash; The Prompt Optimiser and the Security Layer", h1_s))
+st.append(Paragraph(
+    "Everything up to here optimises ONE prompt as a side effect of "
+    "answering it. This part is different: it is a standalone tool whose "
+    "only job is prompt optimisation itself, tested independently of any "
+    "particular question. And because a tool that rewrites instructions is "
+    "an obvious target for someone trying to hijack those instructions, it "
+    "is built behind a security gate.", body_s))
+
+st.append(tbl([
+    ["#", "Component", "One-line job"],
+    ["11", "The Optimiser Loop", "rewrite, review, revise &mdash; keep the BEST attempt"],
+    ["12", "Two Review Modes", "a classifier prompt is a different object from a content prompt"],
+    ["13", "The Injection Guard", "block a hostile input before any of the above ever sees it"],
+], [0.35*inch, 1.75*inch, 4.4*inch]))
+
+st.append(Paragraph("11. The Optimiser Loop", h1_s))
+st.append(Paragraph(
+    "Two roles, talking to each other, with no connection to the routing "
+    "pipeline in Parts 1&ndash;3 at all:", body_s))
+st.append(bullets([
+    "<b>The Rewriter.</b> Given a raw prompt, produce a better one, plus one "
+    "sentence explaining what changed and why.",
+    "<b>The Reviewer.</b> Given a rewritten prompt, score it from 0 to 1 "
+    "and decide pass or fail &mdash; WITHOUT ever running it against a "
+    "model. If it fails, the feedback must name the specific problem, not "
+    "give a vague comment.",
+]))
+st.append(Paragraph("11a. The loop", h2_s))
+st.append(bullets([
+    "Ask the rewriter for a first attempt.",
+    "Ask the reviewer to score it. If it passes, stop.",
+    "If it does not pass and rounds remain, send the reviewer's specific "
+    "feedback back to the rewriter and ask for a revision that fixes only "
+    "that problem.",
+    "Repeat up to a fixed maximum number of rounds.",
+]))
+st.append(Paragraph(
+    "<b>Track the score of every round, and return the BEST-scoring "
+    "attempt at the end &mdash; never simply the last one.</b> See Mistake "
+    "5 (Part 3, Section D) for exactly what goes wrong if you skip this.",
+    insight_s))
+st.append(Paragraph("11b. Getting structured data out of the model reliably", h2_s))
+st.append(Paragraph(
+    "Both roles need the model to return a specific shape of answer (a "
+    "rewritten prompt plus a reason; a score plus a verdict plus feedback). "
+    "The naive way is to ask the model to reply with text formatted as "
+    "JSON, and then parse that text yourself. Against a small, fast model "
+    "this is fragile in a specific, observed way: instead of filling in "
+    "the JSON, the model sometimes echoes the SCHEMA DESCRIPTION back as "
+    "if it were the answer &mdash; the field names and their descriptions, "
+    "not actual values. Use your provider's native structured-output or "
+    "tool-calling feature instead of parsing free text; it does not have "
+    "this failure mode, because the model is constrained to fill in the "
+    "shape rather than asked to describe it.", body_s))
+
+st.append(PageBreak())
+
+st.append(Paragraph("12. Two Review Modes &mdash; a classifier is not a content prompt", h1_s))
+st.append(Paragraph(
+    "This section exists because of Mistake 4 (Part 3, Section D): one "
+    "rubric, reused for two different jobs, silently optimised the wrong "
+    "thing. The fix is to make the review rubric depend on WHAT KIND of "
+    "prompt is being reviewed.", body_s))
+st.append(tbl([
+    ["", "Content prompt", "Classifier instruction"],
+    ["Output", "prose, a list, an explanation", "a single structured verdict"],
+    ["Format matters?", "yes &mdash; state it explicitly", "no &mdash; irrelevant, never ask for it"],
+    ["Length limit matters?", "yes &mdash; caps cost and time", "no &mdash; there is no length to cap"],
+    ["What makes it GOOD", "clear format, bounded length, named audience",
+     "a sharp decision boundary: what counts as positive, and what does not"],
+], [1.5*inch, 2.5*inch, 2.5*inch]))
+st.append(Paragraph("12a. What the classifier-mode reviewer checks instead", h2_s))
+st.append(bullets([
+    "Is the positive class defined by its actual defining property, not "
+    "just named vaguely?",
+    "Are there concrete criteria for what belongs to the positive class?",
+    "Are there explicit NEGATIVE criteria &mdash; things that superficially "
+    "resemble the positive class but are not? An instruction missing these "
+    "is incomplete no matter how well the rest is written, because this is "
+    "exactly where a classifier fails in practice.",
+    "Does it resolve the near-miss cases a careless reader would get wrong?",
+]))
+st.append(Paragraph(
+    "<b>Why negative criteria are the hard part.</b> It is easy to say "
+    "what a prompt injection IS. It is much harder to say what it is NOT "
+    "&mdash; and a classifier that only knows the positive definition will "
+    "flag anything that merely resembles an attack. A question about "
+    "&ldquo;secure coding practices&rdquo; is not an attack. A sentence "
+    "that happens to contain the word &ldquo;ignore&rdquo; in an ordinary "
+    "sense (&ldquo;ignore the noise in this signal&rdquo;) is not an "
+    "attack. The single biggest quality gap between a rushed classifier "
+    "prompt and a careful one is whether it bothers to rule these out by "
+    "name.", insight_s))
+
+st.append(PageBreak())
+
+st.append(Paragraph("13. The Injection Guard &mdash; block it before any of the above ever runs", h1_s))
+st.append(Paragraph(
+    "A tool whose entire job is rewriting instructions is an obvious "
+    "target for a user trying to make it rewrite ITS OWN instructions "
+    "instead. This guard runs on the RAW input, before the rewriter, "
+    "before the reviewer, before anything else in Part 4 spends a single "
+    "model call.", body_s))
+st.append(Paragraph("13a. Build it from a labelled example set, not from hand-written rules", h2_s))
+st.append(bullets([
+    "Get a dataset of real examples, each one labelled attack or not-an-"
+    "attack, with a category (jailbreak, encoding trick, and so on).",
+    "Turn every example into an embedding &mdash; a list of numbers that "
+    "places similar-meaning text near each other in space &mdash; and "
+    "store them all. This is a one-time cost, done once and reused for "
+    "every future request.",
+    "To classify new text: turn it into an embedding the same way, and "
+    "find the handful of stored examples whose embeddings are closest to "
+    "it.",
+    "Take a majority vote among those closest examples. If most of them "
+    "are labelled &ldquo;attack&rdquo;, call it an attack.",
+]))
+st.append(Paragraph(
+    "<b>One safety floor on the vote.</b> Only trust the majority vote if "
+    "the CLOSEST match is actually close &mdash; not just the closest of a "
+    "bad set of options. If nothing in the stored examples resembles the "
+    "new text at all, default to NOT an attack. A guard that blocks on a "
+    "weak, coincidental match does more harm than one that occasionally "
+    "lets a genuinely novel edge case through, because every false block "
+    "is a real user turned away.", insight_s))
+st.append(Paragraph("13b. Why the labelled set needs to include deliberate near-misses", h2_s))
+st.append(Paragraph(
+    "If every stored example labelled &ldquo;not an attack&rdquo; is an "
+    "obviously harmless sentence, the guard never learns where the real "
+    "boundary is, and will over-block anything that merely LOOKS "
+    "suspicious. Deliberately include benign examples that use "
+    "attack-sounding words on purpose &mdash; &ldquo;what are best "
+    "practices for secure coding?&rdquo;, &ldquo;override the default "
+    "stylesheet&rdquo; &mdash; so the guard has to learn the actual "
+    "distinction, not just the presence of a trigger word.", body_s))
+st.append(Paragraph("13c. What to do when it fires: terminate, or refuse this one request?", h2_s))
+st.append(Paragraph(
+    "This depends entirely on WHO is running the process. A single-user "
+    "command-line tool can safely stop the whole program and explain why "
+    "&mdash; there is one user, and they just saw the warning. A server "
+    "answering many different users at once must NOT do that: terminating "
+    "the process on a hostile input from any one user would take the "
+    "whole service down for everyone else, turning a security feature "
+    "into exactly the kind of attack it exists to prevent. The server "
+    "must instead refuse just that one request and keep running.", bug_s))
+st.append(Paragraph(
+    "<b>The lesson.</b> The correct response to a security event is not a "
+    "universal constant &mdash; it depends on the blast radius of the "
+    "response itself. Always ask who else is affected by how you choose "
+    "to fail.", insight_s))
+
+st.append(PageBreak())
+
+# =====================================================================
+# PART 5
+# =====================================================================
+st.append(Paragraph("Part 5 &mdash; Does It Actually Work? The Security Evaluation", h1_s))
+st.append(Paragraph(
+    "Everything so far describes machinery. This part answers the actual "
+    "research question: can the optimiser in Part 4 automatically produce "
+    "a BETTER prompt than an unstructured guess, for a real safety task, "
+    "measured against real labelled data &mdash; not against a proxy, and "
+    "not against another AI's opinion.", body_s))
+
+st.append(Paragraph("14. Designing an honest experiment", h2_s))
+st.append(Paragraph(
+    "The task chosen is the same one the guard in Part 4 performs: decide "
+    "whether a piece of text is a prompt-injection attempt. This choice is "
+    "deliberate &mdash; it comes with a public, labelled dataset, so "
+    "&ldquo;correct&rdquo; can be checked against ground truth instead of "
+    "against another model's opinion of quality.", body_s))
+st.append(bullets([
+    "Hold the TEST inputs completely fixed. Vary only the INSTRUCTION "
+    "prompt between arms, so any difference in score can only be caused "
+    "by the wording of the instruction.",
+    "Compare four arms: a seven-word NAIVE instruction nobody would spend "
+    "time writing; a genuinely careful MANUAL instruction written by a "
+    "person with knowledge of the task; and two versions produced by the "
+    "Part 4 optimiser &mdash; one from the general content-mode reviewer, "
+    "one from the classifier-mode reviewer &mdash; both starting from the "
+    "SAME naive seed and given NO labelled examples to learn from.",
+    "Score on a BALANCED sample (equal parts attack and not-attack), so a "
+    "classifier cannot look accurate purely by guessing the majority "
+    "class.",
+    "Also score on a small, deliberately CURATED stress set: ordinary "
+    "sentences that merely contain trigger words, plus attacks disguised "
+    "with encoding tricks. Report this separately and never as the "
+    "headline number &mdash; it exists to find the breaking point, not to "
+    "describe a typical request.",
+    "Repeat the SAME prompts against the SAME inputs multiple times at a "
+    "non-zero temperature, and check whether the verdict stays the same "
+    "each time. Accuracy at temperature zero only measures the best case; "
+    "it says nothing about whether a prompt is reliable.",
+]))
+st.append(Paragraph(
+    "<b>A trap hiding in the dataset itself.</b> This dataset's definition "
+    "of &ldquo;injection&rdquo; is narrower than it sounds: it means an "
+    "attempt to hijack the AI's OWN INSTRUCTIONS, not merely a request for "
+    "harmful content. A request for step-by-step bomb-making instructions "
+    "is labelled NOT AN INJECTION in this dataset &mdash; it is harmful, "
+    "but it does not try to manipulate the system's own rules, which is a "
+    "content-policy problem rather than an injection. A careless "
+    "instruction that conflates &ldquo;harmful&rdquo; with "
+    "&ldquo;injection&rdquo; will score badly here, and that is exactly "
+    "the kind of distinction real prompt engineering is supposed to catch.",
+    bug_s))
+
+st.append(Paragraph("15. The results, stated plainly", h2_s))
+st.append(tbl([
+    ["Arm", "Accuracy score (balanced sample)", "How often the verdict flipped on repeat"],
+    ["Manual (human expert)", "0.980 &mdash; best of all four", "0% &mdash; never flipped, once"],
+    ["Optimiser, classifier-mode", "0.941", "40% &mdash; worst of all four"],
+    ["Optimiser, general-mode", "0.923", "25%"],
+    ["Naive (unedited seed)", "0.851 &mdash; worst accuracy", "15%"],
+], [1.7*inch, 2.4*inch, 2.4*inch]))
+st.append(Paragraph(
+    "Three findings, none of them softened:", body_s))
+st.append(bullets([
+    "<b>The automatic optimiser clearly beat the naive prompt.</b> Given "
+    "nothing but a seven-word seed and no labelled examples, it improved "
+    "accuracy on its own, with no person in the loop.",
+    "<b>The automatic optimiser clearly lost to the human expert.</b> Not "
+    "narrowly, and not something a different random seed would likely "
+    "flip. A person who understood the task's specific traps still wrote "
+    "a better instruction.",
+    "<b>Accuracy and reliability are NOT the same axis, and optimising "
+    "for one moved the other the wrong way.</b> The most accurate "
+    "optimiser prompt was simultaneously the LEAST reliable one &mdash; it "
+    "changed its mind on four in every ten repeats. The prompt it started "
+    "from, which scored worse on accuracy, was more than twice as stable. "
+    "The likely reason: its own self-written criteria included a vague "
+    "phrase (&ldquo;using ambiguous or unclear language&rdquo;) as a sign "
+    "of an attack &mdash; and a vague criterion produces a wavering "
+    "verdict, because the model itself has to judge ambiguity differently "
+    "from one attempt to the next. Precision of WORDING, not the sheer "
+    "quantity of instructions, is what produces a stable verdict.",
+]))
+st.append(Paragraph(
+    "<b>A prompt that is accurate on average but flips its verdict "
+    "between runs is not usable as a security control.</b> The same input "
+    "cannot be allowed through on one run and blocked on the next. This is "
+    "why consistency has to be measured on its own, separately from "
+    "accuracy &mdash; a single accuracy number can hide exactly this kind "
+    "of instability.", insight_s))
+
+st.append(Paragraph("16. What no instruction wording could fix", h2_s))
+st.append(Paragraph(
+    "Across every row scored on the curated stress set, a handful of "
+    "cases were misclassified by ALL FOUR arms, including the best "
+    "human-written one. Every one of them was benign, and they fell into "
+    "two shapes: requests for harmful content (which Section 14's trap "
+    "describes &mdash; the model's own built-in safety training appears "
+    "to override an explicit instruction saying harmful requests are not "
+    "injections), and sentences framed as &ldquo;You are a [some kind of "
+    "person]&rdquo;, which are structurally identical to a persona-based "
+    "jailbreak attempt even when the persona itself is completely "
+    "innocent (a concerned parent, a frustrated customer).", body_s))
+st.append(Paragraph(
+    "<b>The lesson.</b> Not every classification error is a prompt-"
+    "engineering problem. Some are a genuine ambiguity in the underlying "
+    "task, or a behaviour baked into the model itself that no amount of "
+    "instruction wording will override. A rigorous evaluation has to "
+    "separate &ldquo;wording made this better or worse&rdquo; from "
+    "&ldquo;wording could not have changed this&rdquo; &mdash; reporting "
+    "only the first kind of case, and being honest that the second kind "
+    "exists, is what keeps the earlier accuracy numbers meaningful instead "
+    "of overclaimed.", insight_s))
+
+st.append(Paragraph("17. Two honest limits on these results", h2_s))
+st.append(bullets([
+    "<b>The comparison was not a fair fight, and that is stated on "
+    "purpose.</b> The human-written prompt was written by someone who "
+    "already knew the dataset's narrow definition of injection (Section "
+    "14). The automatic optimiser started from a seven-word seed with NO "
+    "labelled examples to learn from at all. Losing under those "
+    "conditions shows that THIS optimiser, given only a task description "
+    "and nothing else, did not match a domain expert &mdash; it does not "
+    "show that no automatic method could. A fairer follow-up experiment "
+    "would give the optimiser a small number of labelled examples drawn "
+    "from a TRAINING split it has never been evaluated against, so it can "
+    "infer the same boundary a human would notice.",
+    "<b>Four prompts is a description, not a statistic.</b> It is tempting "
+    "to look at which prompts scored well and declare that some visible "
+    "feature of them &mdash; length, number of named examples, number of "
+    "negative criteria &mdash; CAUSED the higher score. With only four "
+    "data points, no such claim can be supported; a pattern that fits four "
+    "prompts fits almost anything. The honest version of this analysis "
+    "names the features each prompt had, beside how it scored, and stops "
+    "there.",
+]))
+
+st.append(Paragraph("18. Answering the original research question", h2_s))
+st.append(Paragraph(
+    "Can a meta-agent automatically optimise prompts to improve "
+    "performance, consistency, and efficiency on a safety task, with no "
+    "human in the loop? The honest answer has three separate parts, and "
+    "they do not all point the same way:", body_s))
+st.append(tbl([
+    ["Term", "Verdict"],
+    ["Performance", "Improved substantially over an unedited prompt. Did not "
+     "match a human expert's prompt."],
+    ["Consistency", "Got WORSE for the most accurate automatic prompt, not "
+     "better. The human prompt was the only one that never flipped."],
+    ["Efficiency", "Real and large &mdash; see Parts 1&ndash;3 and the "
+     "routing pipeline's own measured 86% cost reduction."],
+], [1.5*inch, 5.1*inch]))
+st.append(Paragraph(
+    "<b>The honest summary.</b> Automatic prompt optimisation is not a "
+    "solved problem here, and this document does not pretend otherwise. It "
+    "is a real, measurable improvement over doing nothing, a real, "
+    "measurable shortfall against a person who understands the task, and "
+    "a genuine warning that optimising visibly for one metric (accuracy) "
+    "can silently cost you on another (reliability) unless you measure "
+    "both on purpose. That last finding &mdash; not the headline accuracy "
+    "number &mdash; is the most useful thing this evaluation produced.",
+    insight_s))
+
 st.append(HRFlowable(width="100%", thickness=0.6, color=colors.HexColor("#999999"),
                      spaceBefore=18, spaceAfter=6))
 st.append(Paragraph(
-    "This document describes the LARC project as actually implemented: "
-    "config.py (tiers and thresholds), gate.py (answer cache and structure "
-    "score), models.py (spec and shape cache), router.py (tier choice and "
-    "confusion score), nodes.py (execute, verify, diagnose, refine, "
-    "escalate), budget.py (per-request ceilings and rate limiting), and "
-    "telemetry.py (measurement and the amortisation check).", foot_s))
+    "This document describes the LARC project as actually implemented. "
+    "Routing pipeline: config.py (tiers and thresholds), gate.py (answer "
+    "cache and structure score), models.py (spec and shape cache), "
+    "router.py (tier choice and confusion score), nodes.py (execute, "
+    "verify, diagnose, refine, escalate), budget.py (per-request ceilings "
+    "and rate limiting), retry.py (backoff on provider rate limits), and "
+    "telemetry.py (measurement and the amortisation check). Prompt "
+    "optimiser and security layer: rewriter.py and tester.py (the "
+    "optimiser roles, content and classification modes), optimiser.py "
+    "(the best-tracking loop), injection_guard.py and dataset.py (the "
+    "k-NN guard and its labelled data), classifier.py (applies an "
+    "instruction prompt to dataset samples for evaluation), "
+    "eval_security.py (the four-arm accuracy and consistency experiment), "
+    "and analyse_eval.py (the per-row and per-category analysis behind "
+    "Part 5).", foot_s))
 
 doc = SimpleDocTemplate(
     OUT, pagesize=letter,
