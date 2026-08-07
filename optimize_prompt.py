@@ -81,37 +81,36 @@ def _box(title: str, lines: list[str], width: int = BOX_WIDTH) -> str:
 
 
 def proof_lines(record, pipeline: LARC) -> list[str]:
-    """What the live pipeline actually did - the part no LLM call decided."""
+    """What the live pipeline actually did - formatted as a table."""
     tier_name = "cache" if record.answered_from_cache else record.tier_used
     cache_s = "hit (free)" if record.answered_from_cache else "miss"
-
-    lines = [
-        f"tier: {tier_name:<10} cache: {cache_s:<12} quality: {record.quality:.2f}",
-        f"cost: ${record.total_cost:.6f}   escalations: {record.escalations}   "
-        f"refinements: {record.refinements}",
-    ]
-
+    
+    tier = next((t for t in pipeline.tiers if t.name == record.tier_used), None)
     if record.answered_from_cache:
-        lines.append("served from the semantic cache - zero cost, zero latency")
+        advantage = "100% savings (served from semantic cache)"
+    elif tier is None or tier.name == BASELINE_TIER.name:
+        advantage = "No price advantage (used baseline tier)"
     else:
-        tier = next((t for t in pipeline.tiers if t.name == record.tier_used), None)
-        if tier is None or tier.name == BASELINE_TIER.name:
-            lines.append("already the baseline (large) tier - no price advantage here")
-        else:
-            ratio = BASELINE_TIER.price_out_per_mtok / tier.price_out_per_mtok
-            lines.append(
-                f"price advantage: {ratio:.1f}x cheaper per output token than baseline"
-                if ratio > 1.05
-                else "same price as baseline on Groq's current pricing"
-            )
+        ratio = BASELINE_TIER.price_out_per_mtok / tier.price_out_per_mtok
+        advantage = f"{ratio:.1f}x cheaper than baseline" if ratio > 1.05 else "Same price as baseline"
 
     b = pipeline.budget
     calls_left = max(0, b.max_llm_calls - record.llm_calls)
     cost_left = max(0.0, b.max_cost - record.total_cost)
-    lines.append(
-        f"budget headroom: {calls_left}/{b.max_llm_calls} calls, "
-        f"${cost_left:.6f} left this request"
-    )
+    headroom = f"{calls_left} calls, ${cost_left:.6f} remaining"
+
+    lines = [
+        f"{'Metric':<18} | {'Value'}",
+        "-" * 65,
+        f"{'Tier Used':<18} | {tier_name}",
+        f"{'Cache Status':<18} | {cache_s}",
+        f"{'Total Cost':<18} | ${record.total_cost:.6f}",
+        f"{'Cost Advantage':<18} | {advantage}",
+        f"{'Total Latency':<18} | {record.total_latency:.2f}s",
+        f"{'Escalations':<18} | {record.escalations}",
+        f"{'Refinements':<18} | {record.refinements}",
+        f"{'Budget Headroom':<18} | {headroom}",
+    ]
     return lines
 
 

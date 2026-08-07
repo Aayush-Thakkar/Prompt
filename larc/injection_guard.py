@@ -53,7 +53,7 @@ class InjectionGuard:
         collection_name: str = "injection_guard",
         sample_size: int = 1500,
         k: int = 5,
-        min_similarity: float = 0.40,
+        min_similarity: float = 0.50,
     ):
         self.k = k
         self.min_similarity = min_similarity

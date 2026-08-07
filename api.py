@@ -41,6 +41,8 @@ from larc import LARC
 from larc.chroma_cache import ChromaSemanticCache
 from larc.config import BASELINE_TIER, REWRITER_TIER, TIERS
 from larc.injection_guard import InjectionGuard
+from larc.models import Spec
+from larc.nodes import _invoke, verify
 from larc.optimiser import optimise as run_optimise_loop
 from larc.retry import with_retry
 from larc.rewriter import Rewriter
@@ -77,6 +79,7 @@ class PipelineInfo(BaseModel):
     tier: str
     cache_hit: bool
     cost: float
+    latency: float
     quality: float
     escalations: int
     refinements: int
@@ -89,6 +92,26 @@ class PipelineInfo(BaseModel):
     max_cost: float
 
 
+class BaselineInfo(BaseModel):
+    """The same raw prompt sent straight to the baseline (large) tier - no
+    rewrite, no routing, no cache. What you'd get without LARC at all."""
+    tier: str
+    cost: float
+    latency: float
+    quality: float
+    in_tokens: int
+    out_tokens: int
+
+
+class ComparisonInfo(BaseModel):
+    """LARC vs. baseline on this exact request - the headline number, live."""
+    cost_saved: float
+    cost_saved_pct: float
+    latency_delta: float
+    latency_delta_pct: float
+    quality_delta: float
+
+
 class OptimiseResponse(BaseModel):
     blocked: bool
     guard: GuardInfo
@@ -98,6 +121,9 @@ class OptimiseResponse(BaseModel):
     passed: bool = False
     pipeline: PipelineInfo | None = None
     pipeline_error: str | None = None
+    baseline: BaselineInfo | None = None
+    baseline_error: str | None = None
+    comparison: ComparisonInfo | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +158,14 @@ class Services:
         self.pipeline = LARC(models=models, answer_cache=ChromaSemanticCache())
         self.guard = InjectionGuard()
 
+        # No rewrite, no routing, no cache: raw prompt straight to the
+        # baseline (large) tier. This is "the thing we have to beat" from
+        # graph.py's run_baseline, but per-request rather than batched, so
+        # the UI can show the LARC-vs-baseline delta live.
+        self.baseline_llm = models.get(BASELINE_TIER.name) or ChatGroq(
+            model=BASELINE_TIER.model_id, temperature=0
+        )
+
         # Groq's free tier cannot serve meaningful concurrency, and reading
         # `telemetry.records[-1]` after a run is only correct if no other
         # request interleaves between the run and the read. Serialising is
@@ -150,7 +184,7 @@ async def lifespan(app: FastAPI):
     services = None
 
 
-app = FastAPI(title="LARC prompt optimiser", lifespan=lifespan)
+app = FastAPI(title="Meta-Agent Prompt Optimiser", lifespan=lifespan)
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +228,61 @@ def run_optimise(prompt: str, svc: Services) -> OptimiseResponse:
     except Exception as exc:
         response.pipeline_error = f"{type(exc).__name__}: {exc}"
 
+    # Same raw prompt, no optimisation, straight to the baseline tier - run
+    # second so a baseline failure never costs the user their optimised
+    # prompt or pipeline result, only the comparison panel.
+    try:
+        response.baseline = _run_baseline(prompt, svc)
+    except Exception as exc:
+        response.baseline_error = f"{type(exc).__name__}: {exc}"
+
+    if response.pipeline is not None and response.baseline is not None:
+        response.comparison = _compare(response.pipeline, response.baseline)
+
     return response
+
+
+# A permissive spec so the baseline answer can be scored by the same cheap
+# verifier LARC uses, without penalising it for length - the baseline is not
+# told to be short, so it shouldn't be judged as if it were.
+_NEUTRAL_SPEC = Spec(
+    task_type="explanation",
+    difficulty="medium",
+    audience="general",
+    output_format="prose",
+    length_cap=10_000,
+    prompt="",
+)
+
+
+def _run_baseline(prompt: str, svc: Services) -> BaselineInfo:
+    message, in_tok, out_tok, latency = with_retry(
+        lambda: _invoke(svc.baseline_llm, prompt)
+    )
+    answer = str(message.content)
+    return BaselineInfo(
+        tier=BASELINE_TIER.name,
+        cost=BASELINE_TIER.cost(in_tok, out_tok),
+        latency=latency,
+        quality=verify(answer, _NEUTRAL_SPEC),
+        in_tokens=in_tok,
+        out_tokens=out_tok,
+    )
+
+
+def _compare(pipeline: PipelineInfo, baseline: BaselineInfo) -> ComparisonInfo:
+    cost_saved = baseline.cost - pipeline.cost
+    cost_saved_pct = (cost_saved / baseline.cost * 100) if baseline.cost > 0 else 0.0
+
+    latency_delta = pipeline.latency - baseline.latency
+    latency_delta_pct = (latency_delta / baseline.latency * 100) if baseline.latency > 0 else 0.0
+    return ComparisonInfo(
+        cost_saved=cost_saved,
+        cost_saved_pct=cost_saved_pct,
+        latency_delta=latency_delta,
+        latency_delta_pct=latency_delta_pct,
+        quality_delta=pipeline.quality - baseline.quality,
+    )
 
 
 def _pipeline_info(svc: Services) -> PipelineInfo:
@@ -220,6 +308,7 @@ def _pipeline_info(svc: Services) -> PipelineInfo:
         tier="cache" if record.answered_from_cache else record.tier_used,
         cache_hit=record.answered_from_cache,
         cost=record.total_cost,
+        latency=record.total_latency,
         quality=record.quality,
         escalations=record.escalations,
         refinements=record.refinements,
