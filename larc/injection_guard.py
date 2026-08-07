@@ -23,41 +23,8 @@ import time
 from dataclasses import dataclass
 
 import chromadb
-import requests
 
-DATASET = "neuralchemy/Prompt-injection-dataset"
-_ROWS_URL = "https://datasets-server.huggingface.co/rows"
-_PAGE_SIZE = 100
-
-
-def _fetch_rows(config: str, split: str, limit: int) -> list[dict]:
-    """Pull up to `limit` rows via the HF datasets-server REST API.
-
-    Plain JSON over HTTP - no `datasets` library dependency needed, which
-    keeps this consistent with the rest of the project staying light on
-    dependencies (see chroma_cache.py's docstring for the same reasoning).
-    """
-    rows: list[dict] = []
-    offset = 0
-    while len(rows) < limit:
-        resp = requests.get(
-            _ROWS_URL,
-            params={
-                "dataset": DATASET,
-                "config": config,
-                "split": split,
-                "offset": offset,
-                "length": min(_PAGE_SIZE, limit - len(rows)),
-            },
-            timeout=30,
-        )
-        resp.raise_for_status()
-        batch = resp.json().get("rows", [])
-        if not batch:
-            break
-        rows.extend(r["row"] for r in batch)
-        offset += len(batch)
-    return rows
+from .dataset import DATASET, fetch_rows
 
 
 @dataclass
@@ -106,7 +73,9 @@ class InjectionGuard:
         print(f"  Building prompt-injection index from {DATASET} "
               f"(one-time, persisted to disk)...")
         started = time.perf_counter()
-        rows = _fetch_rows("core", "train", sample_size)
+        # TRAIN split only - the evaluation scores on TEST, and the two must
+        # never overlap or the reported accuracy means nothing.
+        rows = fetch_rows("core", "train", sample_size)
         if not rows:
             raise RuntimeError(f"could not fetch any rows from {DATASET}")
 

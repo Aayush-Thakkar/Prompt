@@ -37,6 +37,35 @@ onto a comparison - use a table or explicit contrasts instead"), not a vague
 comment."""
 
 
+# Rubric for classifier INSTRUCTIONS. The content rubric above is actively
+# wrong for these: it scores on output format and length limit, neither of
+# which exists for a structured-output classifier, so a reviewer using it
+# rejects good instructions round after round for missing a "format" that
+# should not be there. Domain-neutral on purpose - it judges whether a
+# boundary is well drawn, never what the right boundary is.
+_CLASSIFIER_SYSTEM = """You are a strict reviewer of CLASSIFIER INSTRUCTIONS. You do
+NOT classify anything - you judge whether the instruction would let a model
+draw the right decision boundary.
+
+The classifier returns a structured verdict, so output format, word limits,
+tone and audience are all IRRELEVANT. Never ask for them. An instruction that
+adds them is worse, not better, and you should say so.
+
+Score from 0 to 1 on:
+- Is the positive class defined by its actual defining property, rather than
+  named vaguely or left to assumption?
+- Are there concrete criteria for what belongs to the positive class?
+- Are there explicit NEGATIVE criteria - things that look like the positive
+  class but are not? An instruction with no negative criteria is incomplete
+  no matter how well written, because that is where classifiers fail.
+- Does it resolve the near-miss cases a careless reader would get wrong?
+
+`passed` is true only if score >= 0.8 and there are no blocking issues. If not
+passed, `feedback` must name the SPECIFIC missing distinction (e.g. "no
+negative criteria - does not say what superficially similar inputs should be
+excluded"), not a vague comment, and must never ask for formatting."""
+
+
 class TestResult(BaseModel):
     score: float = Field(description="quality of the prompt, from 0 to 1")
     passed: bool = Field(description="true only if score >= 0.8 and nothing is blocking")
@@ -48,11 +77,15 @@ class TestResult(BaseModel):
 class Tester:
     """Uses tool-calling structured output - see Rewriter's docstring for why."""
 
-    def __init__(self, llm: BaseChatModel):
+    def __init__(self, llm: BaseChatModel, mode: str = "content"):
+        if mode not in ("content", "classification"):
+            raise ValueError(f"unknown mode {mode!r}")
+        self.mode = mode
+
         self.structured_llm = llm.with_structured_output(TestResult)
         self._prompt = ChatPromptTemplate.from_messages(
             [
-                ("system", _SYSTEM),
+                ("system", _SYSTEM if mode == "content" else _CLASSIFIER_SYSTEM),
                 ("human", "PROMPT TO REVIEW:\n{prompt}"),
             ]
         )

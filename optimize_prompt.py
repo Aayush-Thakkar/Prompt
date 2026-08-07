@@ -49,6 +49,7 @@ from larc import LARC
 from larc.chroma_cache import ChromaSemanticCache
 from larc.config import BASELINE_TIER, REWRITER_TIER, TIERS
 from larc.injection_guard import InjectionGuard
+from larc.optimiser import optimise as run_optimise_loop
 from larc.retry import with_retry
 from larc.rewriter import Rewriter
 from larc.tester import Tester
@@ -59,21 +60,12 @@ BOX_WIDTH = 60
 
 def optimise(prompt: str, rewriter: Rewriter, tester: Tester) -> tuple[str, int, bool]:
     """Run the rewrite <-> test loop. Returns (best_prompt, rounds_used, passed)."""
-    result = rewriter.rewrite(prompt)
+    def show(r) -> None:
+        print(f"  [round {r.round}] tester score={r.score:.2f}  "
+              f"{'PASS' if r.passed else 'needs work: ' + r.feedback}")
 
-    for round_num in range(1, MAX_ROUNDS + 1):
-        verdict = tester.test(result.optimised_prompt)
-        print(f"  [round {round_num}] tester score={verdict.score:.2f}  "
-              f"{'PASS' if verdict.passed else 'needs work: ' + verdict.feedback}")
-
-        if verdict.passed:
-            return result.optimised_prompt, round_num, True
-        if round_num == MAX_ROUNDS:
-            return result.optimised_prompt, round_num, False
-
-        result = rewriter.revise(prompt, result.optimised_prompt, verdict.feedback)
-
-    return result.optimised_prompt, MAX_ROUNDS, False
+    result = run_optimise_loop(prompt, rewriter, tester, MAX_ROUNDS, on_round=show)
+    return result.prompt, result.rounds_used, result.passed
 
 
 def _box(title: str, lines: list[str], width: int = BOX_WIDTH) -> str:

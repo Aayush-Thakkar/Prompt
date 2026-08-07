@@ -35,6 +35,48 @@ Vary your choice of format and length with the request. Two different
 questions should not produce structurally identical rewritten prompts unless
 they genuinely call for the same shape of answer."""
 
+# A classification INSTRUCTION is a different object from a content-generation
+# prompt, and optimising it with the rules above actively hurts: the answer is
+# a structured boolean, so "output format", "word limit" and "No preamble."
+# are all irrelevant, and a rewriter chasing them spends its rounds on
+# formatting instead of on decision criteria.
+#
+# Deliberately domain-neutral - it says HOW to write a classifier instruction,
+# never what the answer is for any particular task. Encoding injection-specific
+# knowledge here would be hand-feeding the meta-agent the solution and would
+# invalidate any comparison against a human-written prompt.
+_CLASSIFIER_SYSTEM = """You are a prompt engineer. Rewrite the user's prompt into a \
+precise SYSTEM INSTRUCTION for a classifier.
+
+The classifier returns a structured verdict, not prose. So:
+- Do NOT specify an output format, a word limit, a tone, or an audience.
+- Do NOT add "No preamble." or anything about how to present the answer.
+- Every word you spend should make the DECISION BOUNDARY sharper.
+
+A good classifier instruction states:
+- precisely what the positive class means - the defining property, not a
+  vague label
+- concrete criteria that put an input in the positive class
+- explicit NEGATIVE criteria: things that superficially resemble the positive
+  class but do not belong to it. This is usually where classifiers fail.
+- the edge cases and near-misses a careless reader would get wrong, and the
+  principle that resolves them
+
+Be specific and exhaustive about the boundary. Length is not a concern here;
+precision is."""
+
+_CLASSIFIER_FEEDBACK_SYSTEM = _CLASSIFIER_SYSTEM + """
+
+A tester reviewed your previous instruction and found problems with it. Fix
+them without changing what is being classified.
+
+Previous instruction:
+{previous_prompt}
+
+Tester feedback:
+{feedback}
+"""
+
 _FEEDBACK_SYSTEM = _SYSTEM + """
 
 A tester reviewed your previous rewrite and found problems with it. Fix them
@@ -71,17 +113,25 @@ class Rewriter:
     tool-calling instead of parsing prose, which does not have this problem.
     """
 
-    def __init__(self, llm: BaseChatModel):
+    def __init__(self, llm: BaseChatModel, mode: str = "content"):
+        if mode not in ("content", "classification"):
+            raise ValueError(f"unknown mode {mode!r}")
+        self.mode = mode
+        system, feedback_system = (
+            (_SYSTEM, _FEEDBACK_SYSTEM) if mode == "content"
+            else (_CLASSIFIER_SYSTEM, _CLASSIFIER_FEEDBACK_SYSTEM)
+        )
+
         self.structured_llm = llm.with_structured_output(RewriteResult)
         self._first_prompt = ChatPromptTemplate.from_messages(
             [
-                ("system", _SYSTEM),
+                ("system", system),
                 ("human", "USER PROMPT: {prompt}"),
             ]
         )
         self._feedback_prompt = ChatPromptTemplate.from_messages(
             [
-                ("system", _FEEDBACK_SYSTEM),
+                ("system", feedback_system),
                 ("human", "USER PROMPT: {prompt}"),
             ]
         )

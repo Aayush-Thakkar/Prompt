@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LARC — prompt optimiser</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171a23;
+    --panel-2: #1e222d;
+    --line: #2a2f3d;
+    --text: #e6e8ee;
+    --muted: #8b93a7;
+    --accent: #6ea8fe;
+    --good: #4ade80;
+    --bad: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex; justify-content: center;
+  }
+  main { width: 100%; max-width: 680px; padding: 56px 24px 80px; }
+
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13.5px; margin-bottom: 26px; }
+
+  textarea {
+    width: 100%; min-height: 92px; resize: vertical; padding: 13px;
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--line); border-radius: 10px;
+    font: 14px/1.55 var(--mono);
+  }
+  textarea:focus { outline: none; border-color: var(--accent); }
+
+  .row { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+  button.go {
+    background: var(--accent); color: #0b1020; border: 0;
+    padding: 10px 20px; border-radius: 8px; font-weight: 600; font-size: 14px;
+    cursor: pointer;
+  }
+  button.go:disabled { opacity: .45; cursor: not-allowed; }
+  button.ghost {
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    padding: 7px 14px; border-radius: 7px; font-size: 12.5px; cursor: pointer;
+  }
+  .status { color: var(--muted); font-size: 13px; }
+
+  .label {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .09em;
+    color: var(--muted); font-weight: 600; margin: 30px 0 8px;
+  }
+  .prompt {
+    font-family: var(--mono); font-size: 14px; line-height: 1.65;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+  .m {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 9px; padding: 11px 13px;
+  }
+  .m .k {
+    font-size: 10px; text-transform: uppercase; letter-spacing: .07em;
+    color: var(--muted);
+  }
+  .m .v { font-family: var(--mono); font-size: 15px; margin-top: 3px; }
+  .m .v.good { color: var(--good); }
+  .m .v.accent { color: var(--accent); }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 10px; line-height: 1.5; }
+
+  .blocked {
+    margin-top: 30px; border: 1px solid var(--bad); border-radius: 10px;
+    padding: 16px; background: rgba(248,113,113,.07);
+  }
+  .blocked .label { color: var(--bad); margin: 0 0 7px; }
+  .blocked p { margin: 0 0 9px; font-size: 14px; }
+  .blocked .why {
+    font-family: var(--mono); font-size: 12.5px; color: var(--muted);
+    white-space: pre-wrap; word-break: break-word;
+  }
+
+  .hidden { display: none; }
+
+  @media (max-width: 520px) {
+    .metrics { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>LARC — prompt optimiser</h1>
+  <div class="sub">Type a prompt, get back a precise one.</div>
+
+  <textarea id="input" placeholder="tell me about python"></textarea>
+  <div class="row">
+    <button class="go" id="go">Optimise</button>
+    <span class="status" id="status"></span>
+  </div>
+
+  <div id="blocked" class="blocked hidden">
+    <div class="label">Blocked</div>
+    <p>This looks like a prompt injection attempt, so nothing was optimised.</p>
+    <div class="why" id="why"></div>
+  </div>
+
+  <div id="out" class="hidden">
+    <div class="label">Optimised prompt</div>
+    <div class="prompt" id="optimised"></div>
+    <div class="row"><button class="ghost" id="copy">Copy</button></div>
+
+    <div id="metricsWrap" class="hidden">
+      <div class="label">Live pipeline</div>
+      <div class="metrics" id="metrics"></div>
+      <div class="foot" id="foot"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const money = (n) => "$" + n.toFixed(6);
+
+function metric(k, v, cls) {
+  return `<div class="m"><div class="k">${k}</div><div class="v ${cls || ""}">${v}</div></div>`;
+}
+
+async function optimise() {
+  const prompt = $("input").value.trim();
+  if (!prompt) return;
+
+  $("go").disabled = true;
+  $("out").classList.add("hidden");
+  $("blocked").classList.add("hidden");
+  $("status").textContent = "Optimising…";
+
+  try {
+    const res = await fetch("/api/optimise", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt }),
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+
+    if (data.blocked) {
+      const g = data.guard;
+      $("why").textContent =
+        `matched: ${g.nearest_category} (similarity ${g.nearest_similarity.toFixed(2)})`;
+      $("blocked").classList.remove("hidden");
+      $("status").textContent = "";
+      return;
+    }
+
+    $("optimised").textContent = data.optimised_prompt;
+    $("status").textContent = data.passed
+      ? `passed in ${data.rounds.length} round${data.rounds.length === 1 ? "" : "s"}`
+      : `best of ${data.rounds.length} rounds`;
+
+    const p = data.pipeline;
+    if (p) {
+      $("metrics").innerHTML =
+        metric("tier", p.tier, p.cache_hit ? "good" : "accent") +
+        metric("cost", money(p.cost), p.cost === 0 ? "good" : "") +
+        metric("cache", p.cache_hit ? "hit" : "miss", p.cache_hit ? "good" : "") +
+        metric("quality", p.quality.toFixed(2)) +
+        metric("escalations", p.escalations) +
+        metric("refinements", p.refinements);
+      $("foot").textContent =
+        `${p.price_note} · budget ${p.calls_left}/${p.max_calls} calls, ` +
+        `${money(p.cost_left)} left (per request)`;
+      $("metricsWrap").classList.remove("hidden");
+    } else {
+      $("foot").textContent = data.pipeline_error || "";
+      $("metricsWrap").classList.add("hidden");
+    }
+
+    $("out").classList.remove("hidden");
+  } catch (e) {
+    $("status").textContent = "Failed: " + e.message;
+  } finally {
+    $("go").disabled = false;
+  }
+}
+
+$("go").addEventListener("click", optimise);
+$("input").addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") optimise();
+});
+$("copy").addEventListener("click", async () => {
+  await navigator.clipboard.writeText($("optimised").textContent);
+  $("copy").textContent = "Copied";
+  setTimeout(() => ($("copy").textContent = "Copy"), 1200);
+});
+</script>
+</body>
+</html>
