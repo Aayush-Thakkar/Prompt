@@ -9,55 +9,75 @@ Built with **LangChain** + **LangGraph**, wired to **Groq**.
 
 ## Quick Start: How to Run
 
-### 1. Setup & Installation
+Follow these instructions to set up the environment and run LARC using either `uv` (recommended for ultra-fast setup) or standard `pip`.
 
-Clone the repository and set up a virtual environment:
+### 1. Installation & Environment Setup
 
+#### Option A: Using `uv` (Recommended - Ultra Fast)
 ```bash
 # Clone the repository
 git clone https://github.com/Aayush-Thakkar/CAp.git
-cd CAp
+cd meta-agent-larc
 
-# Create and activate a virtual environment
+# Create virtual environment and install dependencies in seconds with uv
+uv venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+uv pip install -r requirement.txt
+```
+
+#### Option B: Using standard `pip`
+```bash
+# Clone the repository
+git clone https://github.com/Aayush-Thakkar/CAp.git
+cd meta-agent-larc
+
+# Create virtual environment and activate
 python3 -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
-# Install dependencies
+# Install dependencies (includes uvicorn[standard], fastapi, langgraph, chromadb, etc.)
 pip install -r requirement.txt
 ```
 
+---
+
 ### 2. Configure Credentials
 
-Create a `.env` file in the root of the project with your Groq API key:
+Create a `.env` file in the project root directory with your Groq API key:
+
 ```env
-GROQ_API_KEY=your_groq_api_key_here
+GROQ_API_KEY=gsk_your_groq_api_key_here
 ```
 
-### 3. Run Commands
+---
 
-*   **Run Offline Tests** (Verify installation without API key):
-    ```bash
-    python test_larc.py
-    ```
-*   **Run LARC Demo** (Compares LARC against the baseline with a 20-request workload):
-    ```bash
-    python run_demo.py
-    ```
-*   **Run Interactive CLI Prompt Optimiser**:
-    ```bash
-    python optimize_prompt.py
-    ```
-*   **Run FastAPI Web Server**:
-    ```bash
-    python -m uvicorn api:app --reload
-    # Open http://127.0.0.1:8000 in your browser
-    ```
-*   **Run Security Evaluation**:
-    ```bash
-    python eval_security.py --arms naive manual optimised optimised_taskaware
-    ```
+### 3. Running the Server & Execution Commands
 
-For a comprehensive guide explaining all setup steps, data models, and configurations in detail, see [GUIDE.md](GUIDE.md).
+| Task / Workflow | Command | What it does |
+|---|---|---|
+| **Web App & Live Telemetry** | `python -m uvicorn api:app --reload` (or `uvicorn api:app --reload`) | Launches the interactive FastAPI web server & web UI at `http://127.0.0.1:8000` |
+| **Interactive CLI Optimizer** | `python optimize_prompt.py` | Runs the closed rewriter ↔ tester loop directly in your terminal |
+| **Cost Comparison Demo** | `python run_demo.py` | Runs a 20-request workload comparing LARC cost & speed against baseline |
+| **Security Evaluation** | `python eval_security.py --arms naive manual optimised` | Runs prompt-injection benchmark on dataset split |
+| **Unit & System Tests** | `python test_larc.py` | Executes offline mechanism checks (no API key required) |
+| **Build Research PDF Report** | `python build_manual_pdf.py` | Compiles the full technical research paper into a PDF |
+
+---
+
+### Quick Example: Launching the FastAPI Web Server with Uvicorn
+
+```bash
+# Activate virtual environment
+source .venv/bin/activate
+
+# Launch the FastAPI web server using uvicorn
+python -m uvicorn api:app --reload --host 127.0.0.1 --port 8000
+```
+Once started, open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your web browser to access the 4 interactive dashboard sections:
+1. **Workspace**: Raw prompt input, real-time optimization, injection guard alert.
+2. **Analytics & Baseline**: Session cost savings, cache hit rates, and raw baseline model probe.
+3. **Routing Config**: Real-time slider controls for `quality_floor`, `router_delta`, and model rungs.
+4. **Export Report**: Live session summary table & one-click PDF export.
 
 ---
 

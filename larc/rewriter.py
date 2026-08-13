@@ -22,16 +22,14 @@ Rules for the rewritten prompt:
   rewrite it. Fix typos, subject-verb agreement, punctuation, and awkward
   phrasing so the final prompt reads as clean, correct English - without
   changing what is being asked.
-- Choose whichever output format actually fits THIS request - do not default
-  to bullet points out of habit. A definition often wants a short paragraph.
-  Steps want a numbered list. A comparison wants a table or explicit
-  contrasts ("X does A, Y does B"). Code wants a code block. A story or
-  explanation of a process usually wants prose, not fragments. Bullet points
-  are the right answer sometimes, not by default.
+- Choose whichever output format actually fits THIS request. If the user's prompt explicitly asks for bullet points or lists, or if it consists of multiple separate parts/questions, you MUST use bullet points or a numbered list to cover them clearly. Otherwise, do not default to bullet points out of habit: a definition often wants a short paragraph, a comparison wants a table, and code wants a code block.
 - State a concrete length limit sized to the task - a one-line lookup needs
   far fewer words than a multi-step explanation. The response word limit MUST NOT
   exceed the length of the prompt itself (e.g. if the input prompt is 600 words,
   the specified response word count limit should be capped tightly at or below that count).
+- If the user asks to generate an image, video, audio, or other media, set
+  `task_type` to "generation", `output_format` to "media", and `length_cap` to 10000.
+  DO NOT append word limits or format instructions in the rewritten prompt for media tasks.
 - Name the intended audience if one can reasonably be inferred, otherwise "general".
 - Keep the user's original intent. Do not add requirements they did not ask for.
 - End the rewritten prompt with "No preamble."

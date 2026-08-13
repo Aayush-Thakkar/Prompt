@@ -109,11 +109,12 @@ def test_cascade_escalates_on_failure() -> None:
     pipeline = LARC()
     hard_spec = Spec(
         task_type="reasoning", difficulty="easy",   # deliberately mislabelled
-        audience="expert", output_format="prose", length_cap=60,
+        audience="expert", output_format="prose", length_cap=5,
         prompt="derive and prove the average case complexity of quicksort",
     )
     state = {"question": "q", "spec": hard_spec, "cache_hit": False,
-             "rewrite_cached": True, "rewrite_cost": 0.0, "rewrite_latency": 0.0}
+             "rewrite_cached": True, "rewrite_cost": 0.0, "rewrite_latency": 0.0,
+             "last_answer": "I cannot answer this.", "quality": 0.0}
     state.update(pipeline.nodes.route(state))
     check("misrouted hard task starts cheap", state["tier_index"] == 0)
 
@@ -338,10 +339,10 @@ def test_escalation_limit_caps_the_cascade() -> None:
     pipeline = LARC(budget=Budget(max_escalations=0))
     hard = Spec(
         task_type="reasoning", difficulty="easy",   # mislabelled on purpose
-        audience="expert", output_format="prose", length_cap=60,
+        audience="expert", output_format="prose", length_cap=5,
         prompt="derive and prove the average case complexity of quicksort",
     )
-    state = {"question": "q", "spec": hard, "llm_calls": 0}
+    state = {"question": "q", "spec": hard, "llm_calls": 0, "last_answer": "I cannot answer this.", "quality": 0.0}
     state.update(pipeline.nodes.route(state))
     state.update(pipeline.nodes.execute(state))
     check("cheap tier failed", state["quality"] < 1.0)
@@ -357,7 +358,7 @@ def test_cost_limit_stops_escalation() -> None:
     pipeline = LARC(budget=Budget(max_cost=1e-9))
     hard = Spec(
         task_type="reasoning", difficulty="easy",
-        audience="expert", output_format="prose", length_cap=60,
+        audience="expert", output_format="prose", length_cap=5,
         prompt="derive and prove the average case complexity of quicksort",
     )
     state = {"question": "q", "spec": hard, "llm_calls": 0}

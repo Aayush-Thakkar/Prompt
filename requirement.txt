@@ -1,10 +1,27 @@
-chromadb
-fastapi
-langchain-core
-langchain-groq
-langchain-openai
-langgraph
-pydantic
-python-dotenv
-requests
-uvicorn
+# Core Framework & Graph Orchestration
+langgraph>=0.2.0
+langchain-core>=0.3.0
+langchain-groq>=0.2.0
+langchain-openai>=0.2.0
+pydantic>=2.0.0
+
+# API Server & Web Frontend Backend
+fastapi>=0.110.0
+uvicorn[standard]>=0.28.0
+python-dotenv>=1.0.0
+requests>=2.31.0
+
+# Database & Vector Embeddings
+chromadb>=0.4.0
+
+# PDF Report Generation
+reportlab>=4.0.0
+
+# Evaluation, Datasets & Plotting
+datasets>=2.18.0
+matplotlib>=3.8.0
+numpy>=1.26.0
+
+# Fast Python Package Manager
+uv>=0.1.0
+

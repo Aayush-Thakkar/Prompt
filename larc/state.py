@@ -18,6 +18,7 @@ class LARCState(TypedDict, total=False):
     question: str
 
     # step 0 - gate
+    use_cache: bool
     cache_hit: bool
     skip_rewrite: bool
 
@@ -41,6 +42,7 @@ class LARCState(TypedDict, total=False):
     attempts: list[str]
     exec_cost: float
     exec_latency: float
+    out_tokens: int
 
     # budget accounting - see budget.py
     llm_calls: int

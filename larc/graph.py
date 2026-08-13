@@ -123,16 +123,16 @@ class LARC:
             + 8
         )
 
-    def run(self, question: str) -> LARCState:
+    def run(self, question: str, use_cache: bool = True) -> LARCState:
         final: LARCState = self.graph.invoke(
-            {"question": question},
+            {"question": question, "use_cache": use_cache},
             config={"recursion_limit": self.recursion_limit},
         )
         self._record(question, final)
         return final
 
-    def run_all(self, questions: list[str]) -> list[LARCState]:
-        return [self.run(q) for q in questions]
+    def run_all(self, questions: list[str], use_cache: bool = True) -> list[LARCState]:
+        return [self.run(q, use_cache=use_cache) for q in questions]
 
     def _record(self, question: str, s: LARCState) -> None:
         attempts = s.get("attempts", [])
@@ -151,7 +151,9 @@ class LARC:
                 refinements=s.get("refinements", 0),
                 quality=s.get("quality", 0.0),
                 confusion=s.get("confusion", 0.0),
+                answer=s.get("answer", ""),
                 llm_calls=s.get("llm_calls", 0),
+                out_tokens=s.get("out_tokens", 0),
                 stop_reason=s.get("stop_reason", ""),
             )
         )

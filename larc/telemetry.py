@@ -29,6 +29,7 @@ class RequestRecord:
     answer: str = ""        # stored so the LLM judge can score it
     refinements: int = 0
     llm_calls: int = 0
+    out_tokens: int = 0
     stop_reason: str = ""   # non-empty when a budget limit cut the work short
 
     @property

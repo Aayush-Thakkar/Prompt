@@ -47,16 +47,18 @@ class Spec(BaseModel):
 def fallback_spec(question: str) -> Spec:
     """Used when the rewriter's output cannot be parsed.
 
-    Degrades to something safe rather than crashing: medium difficulty, a
-    conservative cap, and the user's wording preserved.
+    Degrades to something safe: easy difficulty for concise queries (< 25 words)
+    so small tiers get used, medium difficulty otherwise.
     """
+    words = len(question.strip().split())
+    diff = "easy" if words < 25 else "medium"
     return Spec(
         task_type="explanation",
-        difficulty="medium",
+        difficulty=diff,
         audience="general",
         output_format="short prose",
         length_cap=120,
-        prompt=f"{question.strip()} Answer in under 120 words. No preamble.",
+        prompt=f"{question.strip()} Answer in under 120 word. No preamble.",
     )
 
 
@@ -108,17 +110,22 @@ class PatternCache:
         The cached prompt was written about a different topic, so keep its
         format and limits and swap in the new request.
         """
+        if spec.output_format.lower() == "media":
+            new_prompt = f"{question.strip()} No preamble."
+        else:
+            new_prompt = (
+                f"{question.strip()} "
+                f"Answer as {spec.output_format}, under {spec.length_cap} words. "
+                f"Audience: {spec.audience}. No preamble."
+            )
+            
         return Spec(
             task_type=spec.task_type,
             difficulty=spec.difficulty,
             audience=spec.audience,
             output_format=spec.output_format,
             length_cap=spec.length_cap,
-            prompt=(
-                f"{question.strip()} "
-                f"Answer as {spec.output_format}, under {spec.length_cap} words. "
-                f"Audience: {spec.audience}. No preamble."
-            ),
+            prompt=new_prompt,
         )
 
     @property

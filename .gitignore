@@ -4,3 +4,14 @@ meta-prompting-llms-crafting-enhancing-their-own-prompts.pdf
 .claude
 .env
 .chroma_cache/
+
+# Python cache & virtualenv
+__pycache__/
+*.pyc
+.venv/
+larc/larc/
+larc/venv/
+larc/.venv/
+larc/pyvenv.cfg
+.results/
+.quota/

@@ -33,12 +33,15 @@ You convert vague user requests into precise, structured prompts.
 Rules for the rewritten prompt you produce:
 - It MUST state the output format and the word limit inside the prompt itself.
 - The specified output word limit MUST NOT exceed the word count of the input prompt itself.
+- If the user asks to generate an image, video, audio, or other media, set `task_type` to "generation", `output_format` to "media", and `length_cap` to 10000. DO NOT append word limits or format instructions in the rewritten prompt for media tasks.
 - It MUST end with "No preamble." so the model does not waste words on an
   introduction.
-- Keep the user's actual intent. Do not add requirements they did not ask for.
 - Choose the smallest length_cap that genuinely answers the request.
 
-Judge difficulty honestly: "easy" means a small fast model can handle it."""
+Judge difficulty strictly according to task complexity:
+- "easy": simple lookups, definitions, basic concepts, short summaries, straightforward Q&A, and any routine request under 30 words. (Always choose "easy" for basic definitions or simple questions so the cheap small model tier is selected).
+- "medium": multi-step explanations, comparison tables, code refactoring, moderate technical analysis, and structured essays.
+- "hard": complex system architecture, deep mathematical/algorithmic proofs, multi-file code generation, advanced reasoning, and security analysis."""
 
 REFINE_SYSTEM = """REFINE TASK.
 
@@ -126,6 +129,8 @@ def tighten(spec: Spec) -> Spec:
     """
     cap = max(10, spec.length_cap // 2)
     fmt = spec.output_format
+    if fmt.lower() == "media":
+        return spec
     return Spec(
         task_type=spec.task_type,
         difficulty=spec.difficulty,
@@ -207,9 +212,10 @@ class LARCNodes:
         """Two free checks: have we answered this, and is it already good?"""
         question = state["question"]
 
-        cached = self.answer_cache.get(question)
-        if cached is not None:
-            return {"cache_hit": True, "answer": cached, "quality": 1.0}
+        if state.get("use_cache", True):
+            cached = self.answer_cache.get(question)
+            if cached is not None:
+                return {"cache_hit": True, "answer": cached, "quality": 1.0}
 
         return {
             "cache_hit": False,
@@ -337,6 +343,7 @@ class LARCNodes:
             "attempts": state.get("attempts", []) + [tier.name],
             "exec_cost": state.get("exec_cost", 0.0) + tier.cost(in_tok, out_tok),
             "exec_latency": state.get("exec_latency", 0.0) + latency,
+            "out_tokens": state.get("out_tokens", 0) + out_tok,
             "llm_calls": state.get("llm_calls", 0) + 1,
         }
 

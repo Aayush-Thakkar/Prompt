@@ -41,12 +41,12 @@ TIERS: list[ModelTier] = [
     ),
     ModelTier(
         name="medium",
-        model_id="llama-3.3-70b-versatile",
-        price_in_per_mtok=0.59,
-        price_out_per_mtok=0.79,
-        ttft_s=0.35,
-        tokens_per_s=275.0,
-        capability=0.80,
+        model_id="openai/gpt-oss-20b",
+        price_in_per_mtok=0.075,
+        price_out_per_mtok=0.30,
+        ttft_s=0.20,
+        tokens_per_s=1000.0,
+        capability=0.78,
     ),
     ModelTier(
         name="large",

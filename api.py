@@ -31,11 +31,17 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+import io
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
+
+from reportlab.lib.pagesizes import letter
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
 from larc import LARC
 from larc.chroma_cache import ChromaSemanticCache
@@ -58,6 +64,7 @@ WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
 class OptimiseRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
+    use_cache: bool = True
 
 
 class RoundInfo(BaseModel):
@@ -84,6 +91,7 @@ class PipelineInfo(BaseModel):
     escalations: int
     refinements: int
     llm_calls: int
+    out_tokens: int = 0
     price_advantage: float | None   # x-times cheaper than baseline, None if n/a
     price_note: str
     calls_left: int
@@ -165,6 +173,7 @@ class Services:
         self.baseline_llm = models.get(BASELINE_TIER.name) or ChatGroq(
             model=BASELINE_TIER.model_id, temperature=0
         )
+        self.total_baseline_cost = 0.0
 
         # Groq's free tier cannot serve meaningful concurrency, and reading
         # `telemetry.records[-1]` after a run is only correct if no other
@@ -191,7 +200,8 @@ app = FastAPI(title="Meta-Agent Prompt Optimiser", lifespan=lifespan)
 # Core flow - mirrors optimize_prompt.py, minus the printing and the exit
 # ---------------------------------------------------------------------------
 
-def run_optimise(prompt: str, svc: Services) -> OptimiseResponse:
+def run_optimise(request: OptimiseRequest, svc: Services) -> OptimiseResponse:
+    prompt = request.prompt.strip()
     verdict = svc.guard.classify(prompt)
     guard = GuardInfo(
         is_injection=verdict.is_injection,
@@ -223,7 +233,7 @@ def run_optimise(prompt: str, svc: Services) -> OptimiseResponse:
     # limit here must not lose the optimised prompt the user actually asked
     # for, so it degrades to an error string rather than failing the request.
     try:
-        with_retry(lambda: svc.pipeline.run(prompt))
+        with_retry(lambda: svc.pipeline.run(prompt, use_cache=request.use_cache))
         response.pipeline = _pipeline_info(svc)
     except Exception as exc:
         response.pipeline_error = f"{type(exc).__name__}: {exc}"
@@ -233,6 +243,7 @@ def run_optimise(prompt: str, svc: Services) -> OptimiseResponse:
     # prompt or pipeline result, only the comparison panel.
     try:
         response.baseline = _run_baseline(prompt, svc)
+        svc.total_baseline_cost += response.baseline.cost
     except Exception as exc:
         response.baseline_error = f"{type(exc).__name__}: {exc}"
 
@@ -313,6 +324,7 @@ def _pipeline_info(svc: Services) -> PipelineInfo:
         escalations=record.escalations,
         refinements=record.refinements,
         llm_calls=record.llm_calls,
+        out_tokens=record.out_tokens if record.out_tokens > 0 else (int(len(record.answer.split()) * 1.3) if record.answer else 0),
         price_advantage=price_advantage,
         price_note=note,
         calls_left=max(0, budget.max_llm_calls - record.llm_calls),
@@ -332,7 +344,7 @@ def _pipeline_info(svc: Services) -> PipelineInfo:
 def optimise(request: OptimiseRequest) -> OptimiseResponse:
     assert services is not None
     with services.lock:
-        return run_optimise(request.prompt.strip(), services)
+        return run_optimise(request, services)
 
 
 @app.get("/api/stats")
@@ -346,6 +358,7 @@ def stats() -> dict:
     return {
         "requests": telemetry.n,
         "total_cost": telemetry.total_cost,
+        "total_baseline_cost": services.total_baseline_cost,
         "answer_cache_hit_rate": telemetry.answer_cache_hit_rate,
         "rewrite_cache_hit_rate": telemetry.rewrite_cache_hit_rate,
         "escalation_rate": telemetry.escalation_rate,
@@ -365,6 +378,183 @@ def stats() -> dict:
 @app.get("/api/health")
 def health() -> dict:
     return {"ok": services is not None, "model": REWRITER_TIER.model_id}
+
+@app.get("/api/config")
+def get_config() -> dict:
+    """Return live routing thresholds so the UI can display/edit them."""
+    import larc.config as cfg
+    return {
+        "quality_floor": cfg.QUALITY_FLOOR,
+        "router_delta": cfg.ROUTER_DELTA,
+        "verify_threshold": cfg.VERIFY_THRESHOLD,
+        "semantic_cache_threshold": cfg.SEMANTIC_CACHE_THRESHOLD,
+        "well_structured_threshold": cfg.WELL_STRUCTURED_THRESHOLD,
+        "calls_per_minute": cfg.CALLS_PER_MINUTE,
+    }
+
+
+class ConfigUpdateRequest(BaseModel):
+    quality_floor: float | None = None
+    router_delta: float | None = None
+    verify_threshold: float | None = None
+    semantic_cache_threshold: float | None = None
+
+
+@app.post("/api/config")
+def update_config(req: ConfigUpdateRequest) -> dict:
+    """Hot-patch routing thresholds at runtime without a server restart.
+
+    Changes take effect immediately for the next request; because Python
+    module globals are shared across all threads in one process, this is
+    safe here (each threshold is a simple float read/write, which is
+    atomic at the CPython level).
+    """
+    import larc.config as cfg
+    import larc.router as router_mod
+
+    if req.quality_floor is not None:
+        cfg.QUALITY_FLOOR = max(0.0, min(1.0, req.quality_floor))
+    if req.router_delta is not None:
+        cfg.ROUTER_DELTA = max(0.0, min(0.5, req.router_delta))
+    if req.verify_threshold is not None:
+        cfg.VERIFY_THRESHOLD = max(0.0, min(1.0, req.verify_threshold))
+    if req.semantic_cache_threshold is not None:
+        cfg.SEMANTIC_CACHE_THRESHOLD = max(0.5, min(1.0, req.semantic_cache_threshold))
+
+    return get_config()
+
+
+class BaselineTestRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/api/baseline-test")
+def baseline_test(request: BaselineTestRequest) -> dict:
+    """Run a prompt straight to the baseline (large) tier - no LARC routing,
+    no rewrite, no cache. Returns cost/latency/quality for direct comparison.
+    """
+    assert services is not None
+    with services.lock:
+        try:
+            result = _run_baseline(request.prompt, services)
+            return {
+                "tier": result.tier,
+                "cost": result.cost,
+                "latency": result.latency,
+                "quality": result.quality,
+                "in_tokens": result.in_tokens,
+                "out_tokens": result.out_tokens,
+            }
+        except Exception as exc:
+            return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+
+def export_pdf():
+    assert services is not None
+    telemetry = services.pipeline.telemetry
+    guard = services.guard
+
+    requests = telemetry.n
+    total_cost = telemetry.total_cost
+    baseline_cost = services.total_baseline_cost
+    saved = max(0.0, baseline_cost - total_cost)
+    saved_pct = (saved / baseline_cost * 100) if baseline_cost > 0 else 0.0
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=54, leftMargin=54, topMargin=54, bottomMargin=54)
+    story = []
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "PDFTitle",
+        parent=styles["Heading1"],
+        fontName="Helvetica-Bold",
+        fontSize=24,
+        leading=28,
+        textColor=colors.HexColor("#4f46e5"),
+        spaceAfter=12
+    )
+    subtitle_style = ParagraphStyle(
+        "PDFSubTitle",
+        parent=styles["Normal"],
+        fontName="Helvetica-Oblique",
+        fontSize=12,
+        leading=16,
+        textColor=colors.HexColor("#475569"),
+        spaceAfter=24
+    )
+    h1_style = ParagraphStyle(
+        "PDFH1",
+        parent=styles["Heading2"],
+        fontName="Helvetica-Bold",
+        fontSize=16,
+        leading=20,
+        textColor=colors.HexColor("#1e1b4b"),
+        spaceBefore=18,
+        spaceAfter=10
+    )
+    body_style = ParagraphStyle(
+        "PDFBody",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=10,
+        leading=14,
+        textColor=colors.HexColor("#334155"),
+        spaceAfter=8
+    )
+
+    story.append(Paragraph("LARC Meta-Agent Session Report", title_style))
+    story.append(Paragraph("A live analysis of prompt optimization cost-savings and model routing.", subtitle_style))
+    story.append(Spacer(1, 10))
+
+    data = [
+        [Paragraph("<b>Metric</b>", body_style), Paragraph("<b>Value</b>", body_style)],
+        [Paragraph("Total Optimization Requests", body_style), Paragraph(str(requests), body_style)],
+        [Paragraph("LARC Total Session Cost", body_style), Paragraph(f"${total_cost:.6f}", body_style)],
+        [Paragraph("Estimated Baseline Cost", body_style), Paragraph(f"${baseline_cost:.6f}", body_style)],
+        [Paragraph("Cumulative Session Savings", body_style), Paragraph(f"${saved:.6f} ({saved_pct:.1f}%)", body_style)],
+        [Paragraph("Answer Cache Hit Rate", body_style), Paragraph(f"{telemetry.answer_cache_hit_rate * 100:.0f}%", body_style)],
+        [Paragraph("Rewrite Cache Hit Rate", body_style), Paragraph(f"{telemetry.rewrite_cache_hit_rate * 100:.0f}%", body_style)],
+        [Paragraph("Average Answer Quality Score", body_style), Paragraph(f"{telemetry.mean_quality * 100:.1f}%", body_style)],
+    ]
+
+    t = Table(data, colWidths=[250, 200])
+    t.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#f1f5f9")),
+        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor("#cbd5e1")),
+        ('PADDING', (0,0), (-1,-1), 8),
+        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+    ]))
+    story.append(Paragraph("Session Summary Statistics", h1_style))
+    story.append(t)
+    story.append(Spacer(1, 20))
+
+    story.append(Paragraph("Model Routing Distribution", h1_style))
+    share = telemetry.tier_share()
+    routing_data = [
+        [Paragraph("<b>Model Tier</b>", body_style), Paragraph("<b>Routing Share (%)</b>", body_style)]
+    ]
+    for tier, pct in share.items():
+        routing_data.append([
+            Paragraph(tier.capitalize(), body_style),
+            Paragraph(f"{pct * 100:.1f}%", body_style)
+        ])
+    if len(routing_data) == 1:
+        routing_data.append([Paragraph("No routed runs recorded", body_style), Paragraph("0.0%", body_style)])
+
+    rt = Table(routing_data, colWidths=[250, 200])
+    rt.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#f1f5f9")),
+        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor("#cbd5e1")),
+        ('PADDING', (0,0), (-1,-1), 8),
+        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+    ]))
+    story.append(rt)
+
+    doc.build(story)
+    buffer.seek(0)
+    return StreamingResponse(buffer, media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=LARC_Session_Report.pdf"})
 
 
 @app.get("/")
